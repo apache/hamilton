@@ -1,0 +1,3 @@
+# Install from this directory with: pip install -r requirements.txt
+apache-hamilton
+mcp>=2,<3
