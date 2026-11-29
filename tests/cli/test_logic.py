@@ -287,6 +287,55 @@ def test_create_test_stubs_with_postponed_annotations(tmp_path):
     compile(text, str(out_file), "exec")
 
 
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        "list[pd.Series]",
+        "tuple[pd.DataFrame, ...]",
+        "dict[str, pd.Series]",
+        "list[pd.Series] | None",
+        "pd.Series | int",
+    ],
+)
+def test_create_test_stubs_use_plain_assert_for_non_scalar_pandas_annotations(tmp_path, annotation):
+    module_file = tmp_path / "nested_types.py"
+    module_file.write_text(
+        f"import pandas as pd\ndef identity(value: {annotation}) -> {annotation}:\n    return value\n"
+    )
+
+    out_file, _, _ = logic.create_test_stubs(module_file)
+
+    text = out_file.read_text()
+    assert "import pandas as pd" in text
+    assert f"value: {annotation} = None  # TODO: fill in" in text
+    assert "expected = None  # TODO: fill in" in text
+    assert "assert actual == expected" in text
+    assert "pd.testing" not in text
+
+
+@pytest.mark.parametrize(
+    ("annotation", "placeholder", "assertion"),
+    [
+        ("pd.Series | None", "pd.Series([])", "assert_series_equal"),
+        ("None | pd.DataFrame", "pd.DataFrame({})", "assert_frame_equal"),
+    ],
+)
+def test_create_test_stubs_keep_pandas_assertions_for_nullable_types(
+    tmp_path, annotation, placeholder, assertion
+):
+    module_file = tmp_path / "nullable_types.py"
+    module_file.write_text(
+        f"import pandas as pd\ndef identity(value: {annotation}) -> {annotation}:\n    return value\n"
+    )
+
+    out_file, _, _ = logic.create_test_stubs(module_file)
+
+    text = out_file.read_text()
+    assert f"value: {annotation} = {placeholder}  # TODO: fill in" in text
+    assert f"expected = {placeholder}  # TODO: fill in" in text
+    assert f"pd.testing.{assertion}(actual, expected)" in text
+
+
 def test_create_test_stubs_preserves_parameter_kinds_and_defaults(tmp_path):
     module_file = tmp_path / "kinds.py"
     module_file.write_text(

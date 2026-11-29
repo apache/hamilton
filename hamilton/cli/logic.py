@@ -584,10 +584,33 @@ def _ensure_imports(text: str, module_import: str, module_ref: str, stubs: list[
     return "".join(new_lines)
 
 
+def _pandas_kind(annotation: str) -> str | None:
+    if not annotation:
+        return None
+    try:
+        node = ast.parse(annotation, mode="eval").body
+    except (SyntaxError, ValueError):
+        return None
+
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        if isinstance(node.left, ast.Constant) and node.left.value is None:
+            node = node.right
+        elif isinstance(node.right, ast.Constant) and node.right.value is None:
+            node = node.left
+    if (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "pd"
+        and node.attr in ("Series", "DataFrame")
+    ):
+        return node.attr
+    return None
+
+
 def _placeholder(param: DiscoveredParameter, resolvable: set) -> tuple[str, str]:
     """The value and comment a stub assigns to a parameter."""
     annotation = param.annotation if set(param.annotation_roots) <= resolvable else ""
-    is_pandas = "Series" in annotation or "DataFrame" in annotation
+    pandas_kind = _pandas_kind(annotation)
     notes = []
     if param.default and param.literal_default:
         value = param.default
@@ -595,8 +618,8 @@ def _placeholder(param: DiscoveredParameter, resolvable: set) -> tuple[str, str]
         value = "()"
     elif param.kind == "var_keyword":
         value = "{}"
-    elif is_pandas:
-        value = "pd.Series([])" if "Series" in annotation else "pd.DataFrame({})"
+    elif pandas_kind:
+        value = "pd.Series([])" if pandas_kind == "Series" else "pd.DataFrame({})"
     else:
         value = "None"
     if param.default and not param.literal_default:
@@ -619,7 +642,7 @@ def render_test_stub(func: DiscoveredFunction, module_ref: str) -> str:
     resolvable_return = set(_annotation_roots_from_text(return_annotation)) <= resolvable
     if not resolvable_return:
         return_annotation = ""
-    returns_pandas = "Series" in return_annotation or "DataFrame" in return_annotation
+    return_pandas_kind = _pandas_kind(return_annotation)
 
     setup_lines = []
     call_args = []
@@ -644,16 +667,16 @@ def render_test_stub(func: DiscoveredFunction, module_ref: str) -> str:
             call_args.append(f"**{param.name}")
 
     call_expr = f"{module_ref}.{func.name}({', '.join(call_args)})"
-    if returns_pandas:
+    if return_pandas_kind:
         expected_placeholder = (
-            "pd.Series([])" if "Series" in return_annotation else "pd.DataFrame({})"
+            "pd.Series([])" if return_pandas_kind == "Series" else "pd.DataFrame({})"
         )
         check_lines = [
             f"    expected = {expected_placeholder}  # TODO: fill in",
             f"    actual = {call_expr}",
             "    # comparing pandas objects: use the pandas testing module",
             "    pd.testing.assert_series_equal(actual, expected)"
-            if "Series" in return_annotation
+            if return_pandas_kind == "Series"
             else "    pd.testing.assert_frame_equal(actual, expected)",
         ]
     else:
@@ -692,10 +715,12 @@ def create_test_stubs(
     skips functions that already have a test defined there. A file that is not valid Python
     is left untouched. Returns (output_path, created, skipped).
     """
-    module_import, module_ref = _module_reference(module_path)
     if output_file is None:
         output_file = module_path.parent / f"test_{module_path.stem}.py"
+    if output_file.resolve() == module_path.resolve():
+        raise ValueError("The output path must not refer to the source module.")
 
+    module_import, module_ref = _module_reference(module_path)
     existing = None
     if output_file.exists():
         existing = output_file.open("r", newline="").read()
