@@ -119,6 +119,7 @@ def custom_subclass_check(requested_type: type, param_type: type):
 def get_type_as_string(type_: type) -> str | None:
     """Get a string representation of a type.
 
+    Preserve nested generic arguments when their types have names.
     The logic supports the evolution of the type system between 3.8 and 3.10.
     :param type_: Any Type object. Typically the node type found at Node.type.
     :return: string representation of the type. An empty string if everything fails.
@@ -130,7 +131,9 @@ def get_type_as_string(type_: type) -> str | None:
         base_name = type_.__name__
         args = typing.get_args(type_)
         if args and all(getattr(a, "__name__", None) for a in args):
-            type_string = f"{base_name}[{', '.join(a.__name__ for a in args)}]"
+            type_string = (
+                f"{base_name}[{', '.join(get_type_as_string(a) or a.__name__ for a in args)}]"
+            )
         else:
             type_string = base_name
     elif typing_inspect.get_origin(type_):
