@@ -175,7 +175,7 @@ class PrintLn(NodeExecutionHook):
             else:
                 message += f" Error: \n{pprint.pformat(error)}"
         self.print_fn(message)
-        del self.timer_dict[node_name]
+        del self.timer_dict[node_unique_id]
 
 
 class PDBDebugger(NodeExecutionHook, NodeExecutionMethod):
