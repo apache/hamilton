@@ -43,6 +43,9 @@ def _make_lambdas():
 
 
 _steps = (_make_step(True), _make_step(False), *_make_lambdas())
+_same_line_lambdas = (lambda value: value - 1, lambda value: value - 2)  # noqa: E731
+for _function in _same_line_lambdas:
+    _function.__annotations__ = {"value": int, "return": int}
 
 
 @pipe_input(
@@ -62,4 +65,12 @@ def input_chain(value: int) -> int:
     step(_steps[3]).named("lambda_multiply"),
 )
 def output_chain(value: int) -> int:
+    return value
+
+
+@pipe_output(
+    step(_same_line_lambdas[0]).named("minus_one"),
+    step(_same_line_lambdas[1]).named("minus_two"),
+)
+def same_line_chain(value: int) -> int:
     return value

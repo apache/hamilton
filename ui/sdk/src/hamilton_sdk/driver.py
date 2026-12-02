@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import collections
 import datetime
 from datetime import timezone
 
@@ -427,31 +428,81 @@ def _get_fully_qualified_function_path(fn: Callable) -> str:
     :return: Fully qualified path of the function
     """
     module = inspect.getmodule(fn)
-    fn_name = fn.__qualname__
+    fn_name = fn.__name__
     if module is not None:
         fn_name = f"{module.__name__}.{fn_name}"
     return fn_name
 
 
-def _get_code_artifact_name(fn: Callable) -> str:
-    """Identify the source definition, including same-named nested functions and lambdas.
+def _get_source_definition(fn: Callable) -> Any:
+    """Returns the object identifying where ``fn`` is defined.
 
-    Unwrap consistently with source extraction. Use a module-relative filename so
-    moving a checkout does not change the identity, and avoid object IDs so a
-    helper reused in multiple pipes (or recreated by a factory) is deduplicated.
+    Functions created from the same ``def``/``lambda`` (e.g. by a factory) share a code
+    object, while distinct definitions never do, even when they share a name and line.
     """
     fn = inspect.unwrap(fn)
-    module = inspect.getmodule(fn)
-    name = _get_fully_qualified_function_path(fn)
-    code = getattr(fn, "__code__", None)
-    if code is None:
-        return name
-    source_file = code.co_filename
-    if getattr(module, "__file__", None):
-        source_file = os.path.relpath(source_file, os.path.dirname(module.__file__))
-    # Keep filenames (and their dots) out of the function-name suffix used by the UI.
-    source_hash = hashlib.sha256(source_file.encode()).hexdigest()[:16]
-    return f"{name}@{source_hash}:{code.co_firstlineno}"
+    return getattr(fn, "__code__", fn)
+
+
+def _get_definition_sort_key(definition: Any) -> tuple:
+    """Orders definitions by file and position, so same-line lambdas are numbered left to right."""
+    positions = getattr(definition, "co_positions", None)  # Python 3.11+
+    first_position = next(
+        (
+            (line, column)
+            for line, _, column, end_column in (positions() if positions else ())
+            if line is not None and column is not None and end_column
+        ),
+        (0, 0),
+    )
+    return (
+        getattr(definition, "co_filename", ""),
+        getattr(definition, "co_firstlineno", 0),
+        first_position,
+    )
+
+
+def _get_code_artifact_names(fn_graph: graph.FunctionGraph) -> dict[int, str]:
+    """Assigns a unique code artifact name to each source definition used by the graph.
+
+    Names keep the ``module.function`` form, so existing artifacts keep their names. Only
+    distinct definitions that would otherwise share a name (e.g. same-named nested functions
+    or lambdas passed to ``step``) are disambiguated with their first line, ``@L<line>``,
+    and an ordinal, ``#<n>``, if they also start on the same line.
+
+    :param fn_graph: Function graph whose originating functions should be named.
+    :return: Mapping from ``id()`` of each source definition to its code artifact name.
+    """
+    definitions_by_name: dict[str, list[Any]] = {}
+    for node_ in sorted(fn_graph.nodes.values(), key=operator.attrgetter("name")):
+        for fn in node_.originating_functions or ():
+            definition = _get_source_definition(fn)
+            name = _get_fully_qualified_function_path(inspect.unwrap(fn))
+            definitions = definitions_by_name.setdefault(name, [])
+            if not any(definition is seen for seen in definitions):
+                definitions.append(definition)
+
+    names = {}
+    for name, definitions in definitions_by_name.items():
+        if len(definitions) == 1:
+            names[id(definitions[0])] = name
+            continue
+        definitions_per_line = collections.Counter(
+            getattr(definition, "co_firstlineno", None) for definition in definitions
+        )
+        ordinals: collections.Counter = collections.Counter()
+        for definition in sorted(definitions, key=_get_definition_sort_key):
+            line = getattr(definition, "co_firstlineno", None)
+            ordinals[line] += 1
+            suffix = "" if line is None else f"@L{line}"
+            if definitions_per_line[line] > 1:
+                suffix += f"#{ordinals[line]}"
+            names[id(definition)] = f"{name}{suffix}"
+    return names
+
+
+def _get_code_artifact_name(code_artifact_names: dict[int, str], fn: Callable) -> str:
+    return code_artifact_names[id(_get_source_definition(fn))]
 
 
 def hash_dag(dag: graph.FunctionGraph) -> str:
@@ -471,13 +522,14 @@ def hash_dag(dag: graph.FunctionGraph) -> str:
         ),  # Sort dependencies
     }
 
+    code_artifact_names = _get_code_artifact_names(dag)
     for node_ in sorted(dag.nodes.values(), key=operator.attrgetter("name")):
         for field, serializer in hashing_node_fields.items():
             digest.update(json.dumps(serializer(getattr(node_, field))).encode())
         if node_.originating_functions is None:
             continue
         for fn in node_.originating_functions:
-            fn_name = _get_code_artifact_name(fn)
+            fn_name = _get_code_artifact_name(code_artifact_names, fn)
             digest.update(fn_name.encode())
     return digest.hexdigest()
 
@@ -553,11 +605,15 @@ def _extract_node_templates_from_function_graph(fn_graph: graph.FunctionGraph) -
     @return: A list of node objects
     """
     node_templates = []
+    code_artifact_names = _get_code_artifact_names(fn_graph)
     for node_ in fn_graph.nodes.values():
         code_artifact_pointers = (
             []
             if (node_.originating_functions is None or len(node_.originating_functions) == 0)
-            else [_get_code_artifact_name(fn) for fn in node_.originating_functions]
+            else [
+                _get_code_artifact_name(code_artifact_names, fn)
+                for fn in node_.originating_functions
+            ]
         )
         node_templates.append(
             dict(
@@ -629,12 +685,13 @@ def extract_code_artifacts_from_function_graph(
     """
     seen = set()
     out = []
+    code_artifact_names = _get_code_artifact_names(fn_graph)
     for node_ in fn_graph.nodes.values():
         originating_functions = node_.originating_functions
         if originating_functions is None:
             continue
         for fn in originating_functions:
-            fn_name = _get_code_artifact_name(fn)
+            fn_name = _get_code_artifact_name(code_artifact_names, fn)
             if fn_name not in seen:
                 seen.add(fn_name)
                 # need to handle decorators -- they will return the wrong sourcefile.
