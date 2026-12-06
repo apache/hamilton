@@ -1130,6 +1130,18 @@ def test_function_graph_display_without_saving():
     assert isinstance(digraph, graphviz.Digraph)
 
 
+def test_function_graph_display_nested_type_arguments():
+    def nested() -> dict[str, list[int]]:
+        return {"values": [1]}
+
+    mod = ad_hoc_utils.create_temporary_module(nested)
+    fg = graph.FunctionGraph.from_modules(mod, config={})
+
+    dot = fg.display(set(fg.get_nodes()), config={})
+
+    assert "<i>dict[str, list[int]]</i>" in dot.source
+
+
 @pytest.mark.parametrize("display_fields", [True, False])
 def test_function_graph_display_fields(display_fields: bool):
     @schema.output(("foo", "int"), ("bar", "float"), ("baz", "str"))
