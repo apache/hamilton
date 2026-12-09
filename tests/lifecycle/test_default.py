@@ -18,6 +18,8 @@
 import pytest
 
 from hamilton import ad_hoc_utils, driver
+from hamilton.execution import executors
+from hamilton.htypes import Collect, Parallelizable
 from hamilton.lifecycle import default
 
 from tests.resources import mismatched_types
@@ -68,3 +70,104 @@ def test_function_input_output_type_checker_rejects_wrong_pep604_union_result():
     )
     with pytest.raises(TypeError, match="Node evens returned a result"):
         dr.execute(["evens"], inputs={"n": 3})
+
+
+def _dynamic_module():
+    def items() -> Parallelizable[int]:
+        yield from range(3)
+
+    def doubled(items: int) -> int:
+        return items * 2
+
+    def total(doubled: Collect[int]) -> int:
+        return sum(doubled)
+
+    return ad_hoc_utils.create_temporary_module(
+        items, doubled, total, module_name=f"println_dynamic_{id(items)}"
+    )
+
+
+def _static_module():
+    def a(x: int) -> int:
+        return x + 1
+
+    def b(a: int) -> int:
+        return a * 2
+
+    return ad_hoc_utils.create_temporary_module(a, b, module_name=f"println_static_{id(a)}")
+
+
+def _call(adapter, name, task_id, phase):
+    kwargs = dict(node_name=name, node_tags={}, node_kwargs={}, task_id=task_id)
+    if phase == "before":
+        adapter.run_before_node_execution(**kwargs)
+    else:
+        adapter.run_after_node_execution(result=1, error=None, success=True, **kwargs)
+
+
+def test_println_non_dynamic_execution_prints_and_cleans_up():
+    lines = []
+    adapter = default.PrintLn(print_fn=lines.append)
+    dr = driver.Builder().with_modules(_static_module()).with_adapters(adapter).build()
+    assert dr.execute(["b"], inputs={"x": 1}) == {"b": 4}
+    assert [line.split(".")[0] for line in lines if line.startswith("Executing")] == [
+        "Executing node: a",
+        "Executing node: b",
+    ]
+    assert sum(line.startswith("Finished") for line in lines) == 2
+    assert adapter.timer_dict == {}
+
+
+def test_println_keeps_timers_for_the_same_node_in_different_tasks_separate():
+    adapter = default.PrintLn(print_fn=lambda _: None)
+    _call(adapter, "doubled", "expand-items.0", "before")
+    _call(adapter, "doubled", "expand-items.1", "before")
+    assert set(adapter.timer_dict) == {"expand-items.0:doubled", "expand-items.1:doubled"}
+    _call(adapter, "doubled", "expand-items.0", "after")
+    assert set(adapter.timer_dict) == {"expand-items.1:doubled"}
+    _call(adapter, "doubled", "expand-items.1", "after")
+    assert adapter.timer_dict == {}
+
+
+def test_println_does_not_hide_a_missing_timer():
+    adapter = default.PrintLn(print_fn=lambda _: None)
+    with pytest.raises(KeyError):
+        _call(adapter, "doubled", "expand-items.0", "after")
+
+
+def test_println_node_filter_skips_timers_with_task_ids():
+    lines = []
+    adapter = default.PrintLn(
+        print_fn=lines.append, node_filter=lambda node_name, node_tags: node_name == "doubled"
+    )
+    _call(adapter, "items", "expand-items", "before")
+    _call(adapter, "items", "expand-items", "after")
+    assert lines == [] and adapter.timer_dict == {}
+    _call(adapter, "doubled", "expand-items.0", "before")
+    _call(adapter, "doubled", "expand-items.0", "after")
+    assert len(lines) == 2 and adapter.timer_dict == {}
+
+
+@pytest.mark.parametrize(
+    "remote_executor",
+    [executors.SynchronousLocalTaskExecutor, lambda: executors.MultiThreadingExecutor(2)],
+    ids=["synchronous", "multithreading"],
+)
+def test_println_with_dynamic_execution(remote_executor):
+    lines = []
+    adapter = default.PrintLn(print_fn=lines.append)
+    dr = (
+        driver.Builder()
+        .with_modules(_dynamic_module())
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_local_executor(executors.SynchronousLocalTaskExecutor())
+        .with_remote_executor(remote_executor())
+        .with_adapters(adapter)
+        .build()
+    )
+    assert dr.execute(["total"]) == {"total": 6}
+    started = [line for line in lines if line.startswith("Executing node:")]
+    finished = [line for line in lines if line.startswith("Finished")]
+    assert len(started) == len(finished) > 3
+    assert any(":doubled" in line for line in started)
+    assert adapter.timer_dict == {}
