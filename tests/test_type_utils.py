@@ -103,7 +103,7 @@ class H(typing.Generic[T]):
         (G | None, G[int], True),
         (G[str], G[int], False),
         (H, G, False),
-        (G, htypes.Parallelizable, True),
+        (G, htypes.Parallelizable, False),
     ],
 )
 def test_custom_subclass_check(param_type, requested_type, expected):

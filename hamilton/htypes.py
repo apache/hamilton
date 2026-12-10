@@ -93,9 +93,7 @@ def custom_subclass_check(requested_type: type, param_type: type):
         has_generic = True
     # TODO -- consider moving into a graph adapter or elsewhere -- this is perhaps a little too
     #  low-level
-    if has_generic and requested_origin_type == Parallelizable:
-        if not _get_args(requested_type):
-            return True  # bare Parallelizable, as Parallelizable[Any]
+    if has_generic and requested_origin_type == Parallelizable and _get_args(requested_type):
         (requested_type_arg,) = _get_args(requested_type)
         return custom_subclass_check(requested_type_arg, param_type)
     if has_generic and param_origin_type == Collect:
