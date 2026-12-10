@@ -37,6 +37,16 @@ class Y(X):
 
 custom_type = typing.TypeVar("FOOBAR")
 
+T = typing.TypeVar("T")
+
+
+class G(typing.Generic[T]):
+    pass
+
+
+class H(typing.Generic[T]):
+    pass
+
 
 @pytest.mark.parametrize(
     ("param_type", "requested_type", "expected"),
@@ -85,6 +95,15 @@ custom_type = typing.TypeVar("FOOBAR")
         (htypes.column[pd.Series, int], int, False),
         (typing.Any, pd.DataFrame, True),
         (pd.DataFrame, typing.Any, False),
+        # A Generic subclass without type arguments has no origin of its own
+        (G, G[int], True),
+        (G[int], G, True),
+        (G, Annotated[G, "x"], True),
+        (Annotated[G, "x", "y"], Annotated[G, "x"], True),
+        (G | None, G[int], True),
+        (G[str], G[int], False),
+        (H, G, False),
+        (G, htypes.Parallelizable, False),
     ],
 )
 def test_custom_subclass_check(param_type, requested_type, expected):
