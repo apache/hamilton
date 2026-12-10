@@ -86,14 +86,16 @@ def custom_subclass_check(requested_type: type, param_type: type):
     if typing_inspect.is_generic_type(requested_type) or typing_inspect.is_tuple_type(
         requested_type
     ):
-        requested_origin_type = typing_inspect.get_origin(requested_type)
+        requested_origin_type = typing_inspect.get_origin(requested_type) or requested_type
         has_generic = True
     if typing_inspect.is_generic_type(param_type) or typing_inspect.is_tuple_type(param_type):
-        param_origin_type = typing_inspect.get_origin(param_type)
+        param_origin_type = typing_inspect.get_origin(param_type) or param_type
         has_generic = True
     # TODO -- consider moving into a graph adapter or elsewhere -- this is perhaps a little too
     #  low-level
     if has_generic and requested_origin_type == Parallelizable:
+        if not _get_args(requested_type):
+            return True  # bare Parallelizable, as Parallelizable[Any]
         (requested_type_arg,) = _get_args(requested_type)
         return custom_subclass_check(requested_type_arg, param_type)
     if has_generic and param_origin_type == Collect:
