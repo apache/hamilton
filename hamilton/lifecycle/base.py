@@ -680,7 +680,7 @@ class BasePostNodeExecuteAsync(abc.ABC):
         node_: "node.Node",
         kwargs: dict[str, Any],
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         result: Any,
         task_id: str | None = None,
     ):
@@ -796,7 +796,7 @@ class BasePostGraphExecute(abc.ABC):
         run_id: str,
         graph: "graph.FunctionGraph",
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
     ):
         """Hook called immediately after graph execution.
@@ -819,7 +819,7 @@ class BasePostGraphExecuteAsync(abc.ABC):
         run_id: str,
         graph: "graph.FunctionGraph",
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
     ):
         """Asynchronous Hook called immediately after graph execution.

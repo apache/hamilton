@@ -304,7 +304,7 @@ class GraphExecutionHook(BasePreGraphExecute, BasePostGraphExecute):
         run_id: str,
         graph: "FunctionGraph",
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
     ):
         """Just delegates to the interface method, passing in the right data."""
@@ -373,7 +373,7 @@ class GraphExecutionHook(BasePreGraphExecute, BasePostGraphExecute):
         *,
         graph: graph_types.HamiltonGraph,
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
         run_id: str,
         **future_kwargs: Any,

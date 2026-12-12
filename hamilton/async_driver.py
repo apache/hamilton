@@ -103,7 +103,7 @@ class AsyncGraphAdapter(lifecycle_base.BaseDoNodeExecute, lifecycle.ResultBuilde
         async def new_fn(fn=callabl, **fn_kwargs):
             task_dict = {key: process_value(value) for key, value in fn_kwargs.items()}
             fn_kwargs = await await_dict_of_tasks(task_dict)
-            error = None
+            error: BaseException | None = None
             result = None
             success = True
             pre_node_execute_errored = False
@@ -117,7 +117,7 @@ class AsyncGraphAdapter(lifecycle_base.BaseDoNodeExecute, lifecycle.ResultBuilde
                             kwargs=fn_kwargs,
                             task_id=task_id,
                         )
-                    except Exception as e:
+                    except (Exception, asyncio.CancelledError) as e:
                         pre_node_execute_errored = True
                         raise e
                 # TODO -- consider how to use node execution methods in the future
@@ -135,6 +135,10 @@ class AsyncGraphAdapter(lifecycle_base.BaseDoNodeExecute, lifecycle.ResultBuilde
                 result = (
                     await fn(**fn_kwargs) if asyncio.iscoroutinefunction(fn) else fn(**fn_kwargs)
                 )
+            except asyncio.CancelledError as e:
+                success = False
+                error = e
+                raise
             except Exception as e:
                 success = False
                 error = e
@@ -198,6 +202,9 @@ def separate_sync_from_async(
 
 class AsyncDriver(driver.Driver):
     """Async driver. This is a driver that uses the AsyncGraphAdapter to execute the graph.
+
+    Cancellation propagates to the caller. Lifecycle hooks report cancelled node and graph
+    executions as unsuccessful and receive the cancellation error.
 
     .. code-block:: python
 
@@ -319,7 +326,7 @@ class AsyncDriver(driver.Driver):
                 overrides=overrides,
             )
         results = None
-        error = None
+        error: BaseException | None = None
         success = False
         try:
             self.graph.execute(nodes, memoized_computation, overrides, inputs, run_id=run_id)
@@ -334,7 +341,7 @@ class AsyncDriver(driver.Driver):
             }
             results = await await_dict_of_tasks(task_dict)
             success = True
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             error = e
             success = False
             raise e
