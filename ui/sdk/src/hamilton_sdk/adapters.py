@@ -370,7 +370,7 @@ class HamiltonTracker(
         run_id: str,
         graph: h_graph.FunctionGraph,
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
     ):
         """Captures end of DAG execution."""
@@ -560,7 +560,7 @@ class AsyncHamiltonTracker(
         run_id: str,
         node_: node.Node,
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         result: Any,
         task_id: str | None = None,
         **future_kwargs,
@@ -647,7 +647,7 @@ class AsyncHamiltonTracker(
         run_id: str,
         graph: h_graph.FunctionGraph,
         success: bool,
-        error: Exception | None,
+        error: BaseException | None,
         results: dict[str, Any] | None,
     ):
         logger.debug("post_graph_execute %s", run_id)
