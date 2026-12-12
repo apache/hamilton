@@ -21,7 +21,9 @@ import pandas as pd
 import pytest
 
 from hamilton import ad_hoc_utils, async_driver, base
+from hamilton.lifecycle import PDBDebugger
 from hamilton.lifecycle.base import (
+    BaseDoNodeExecuteAsync,
     BasePostGraphConstruct,
     BasePostGraphConstructAsync,
     BasePostGraphExecute,
@@ -367,3 +369,27 @@ async def test_async_driver_with_mixed_validators():
     dr = async_driver.AsyncDriver({}, async_dq_module, result_builder=base.DictResult())
     result = await dr.raw_execute(final_vars=["mixed_validated"], inputs={})
     assert result["mixed_validated"] == 20  # input_value=10, +10=20
+
+
+@pytest.mark.parametrize("build", ["build_without_init", "direct"])
+def test_async_driver_rejects_node_execution_methods(build):
+    debugger = PDBDebugger(node_filter="a", during=True)
+    with pytest.raises(ValueError, match="AsyncDriver does not support.*do_node_execute"):
+        if build == "direct":
+            async_driver.AsyncDriver({}, simple_async_module, adapters=[debugger])
+        else:
+            (
+                async_driver.Builder()
+                .with_modules(simple_async_module)
+                .with_adapters(debugger)
+                .build_without_init()
+            )
+
+
+def test_async_driver_rejects_async_node_execution_method():
+    class AsyncExecutor(BaseDoNodeExecuteAsync):
+        async def do_node_execute(self, *, run_id, node_, kwargs, task_id=None) -> int:
+            return 1
+
+    with pytest.raises(ValueError, match="AsyncDriver does not support.*do_node_execute"):
+        async_driver.AsyncDriver({}, simple_async_module, adapters=[AsyncExecutor()])

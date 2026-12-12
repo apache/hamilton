@@ -183,6 +183,11 @@ def separate_sync_from_async(
     """
 
     adapter_set = lifecycle_base.LifecycleAdapterSet(*adapters)
+    if adapter_set.does_method("do_node_execute", is_async=None):
+        raise ValueError(
+            "AsyncDriver does not support adapters implementing do_node_execute, "
+            "including PDBDebugger. Use execution hooks or debug the node function directly."
+        )
     # this is using internal(ish) fields (.sync_hooks/.async_hooks) -- we should probably expose it
     # For now this is OK
     # Note those are dict[hook_name, list[hook]], so we have to flatten
