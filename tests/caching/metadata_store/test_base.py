@@ -198,6 +198,27 @@ def test_sqlite_migrates_history_once(tmp_path):
 
 
 @pytest.mark.parametrize("metadata_store", IMPLEMENTATIONS, indirect=True)
+def test_delete_all_leaves_metadata_store_ready_for_reuse(metadata_store):
+    cache_key = _mock_cache_key()
+    metadata_store.initialize(run_id="before-reset")
+    metadata_store.set(cache_key=cache_key, data_version="old", run_id="before-reset")
+
+    metadata_store.delete_all()
+
+    assert metadata_store.size == 0
+    assert metadata_store.get(cache_key) is None
+    assert metadata_store.get_run_ids() == []
+    with pytest.raises(IndexError):
+        metadata_store.get_run(run_id="before-reset")
+
+    metadata_store.initialize(run_id="after-reset")
+    metadata_store.set(cache_key=cache_key, data_version="new", run_id="after-reset")
+    assert metadata_store.get(cache_key) == "new"
+    assert metadata_store.get_run_ids() == ["after-reset"]
+    assert metadata_store.get_run(run_id="after-reset")[0]["data_version"] == "new"
+
+
+@pytest.mark.parametrize("metadata_store", IMPLEMENTATIONS, indirect=True)
 def test_get_run_ids_returns_ordered_list(metadata_store):
     pre_run_ids = metadata_store.get_run_ids()
     assert pre_run_ids == []
