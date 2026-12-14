@@ -37,9 +37,13 @@ from __future__ import annotations
 
 import base64
 import datetime
+import decimal
+import fractions
 import functools
 import logging
+import pathlib
 import sys
+import uuid
 from collections.abc import Mapping, Sequence, Set
 from typing import TYPE_CHECKING
 
@@ -138,11 +142,10 @@ def hash_value(obj, *args, depth=0, **kwargs) -> str:
     if getattr(obj, "__dict__", {}) != {}:
         return hash_value(obj.__dict__, depth=depth + 1)
 
-    # check if the object comes from a module part of the standard library
-    # if it's the case, hash it's __repr__(), which is a string representation of the object
-    # __repr__() from the standard library should be well-formed and offer a reliable basis
-    # for fingerprinting.
-    # for example, this will catch: pathlib.Path, enum.Enum, argparse.Namespace
+    # check if the object comes from a module compiled into the interpreter
+    # (`sys.builtin_module_names`), and if so hash its __repr__().
+    # This doesn't cover pure-Python standard library modules: types from those
+    # with a stable __repr__(), such as pathlib.Path, are registered with `hash_repr` below.
     elif getattr(obj, "__module__", False):
         if obj.__module__.partition(".")[0] in sys.builtin_module_names:
             return hash_repr(obj, depth=depth)
@@ -163,6 +166,10 @@ def hash_none(obj, *args, **kwargs) -> str:
     return NONE_HASH
 
 
+@hash_value.register(pathlib.PurePath)
+@hash_value.register(decimal.Decimal)
+@hash_value.register(fractions.Fraction)
+@hash_value.register(uuid.UUID)
 def hash_repr(obj, *args, **kwargs) -> str:
     """Use the built-in repr() to get a string representation of the object
     and hash it.
