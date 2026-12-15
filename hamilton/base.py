@@ -358,6 +358,7 @@ class NumpyMatrixResult(ResultMixin):
 
     @staticmethod
     def _is_scalar(val: Any) -> bool:
+        """Whether val is a single python or numpy number, to be repeated for every row."""
         return isinstance(val, (int, float, np.number, np.bool_))
 
     @staticmethod
