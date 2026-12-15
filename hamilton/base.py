@@ -357,6 +357,10 @@ class NumpyMatrixResult(ResultMixin):
     """
 
     @staticmethod
+    def _is_scalar(val: Any) -> bool:
+        return isinstance(val, (int, float, np.number, np.bool_))
+
+    @staticmethod
     def build_result(**outputs: dict[str, Any]) -> np.matrix:
         """Builds a numpy matrix from the passed in, inputs.
 
@@ -369,7 +373,7 @@ class NumpyMatrixResult(ResultMixin):
         num_rows = -1
         columns_with_lengths = collections.OrderedDict()
         for col, val in outputs.items():  # assumption is fixed order
-            if isinstance(val, (int, float)):  # TODO add more things here
+            if NumpyMatrixResult._is_scalar(val):
                 columns_with_lengths[(col, 1)] = val
             else:
                 length = len(val)
@@ -384,9 +388,11 @@ class NumpyMatrixResult(ResultMixin):
                         f"Got {length} for {col} instead of {num_rows}."
                     )
                 columns_with_lengths[(col, num_rows)] = val
+        if num_rows == -1:
+            num_rows = 1  # only scalars: a single row
         list_of_columns = []
         for (col, length), val in columns_with_lengths.items():
-            if length != num_rows and length == 1:
+            if NumpyMatrixResult._is_scalar(val):
                 list_of_columns.append([val] * num_rows)  # expand single values into a full row
             elif length == num_rows:
                 list_of_columns.append(list(val))
