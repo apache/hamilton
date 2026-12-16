@@ -18,12 +18,14 @@
 import logging
 import pickle
 import warnings
+from collections.abc import Mapping
 from typing import Any
 
 import mlflow
 import mlflow.data
 
 from hamilton import graph_types
+from hamilton.io.utils import get_path_from_metadata
 from hamilton.lifecycle import GraphConstructionHook, GraphExecutionHook, NodeExecutionHook
 
 # silence odd ongoing MLFlow issue that spams warnings
@@ -48,17 +50,6 @@ except ImportError:
 
 
 logger = logging.getLogger(__name__)
-
-
-def get_path_from_metadata(metadata: dict) -> str | None:
-    """Retrieve the `path` attribute from DataSaver output metadata"""
-    path = None
-    if "path" in metadata:
-        path = metadata["path"]
-    elif "file_metadata" in metadata:
-        path = metadata["file_metadata"]["path"]
-
-    return path
 
 
 # NOTE `mlflow.client.MLFlowClient` is preferred to top-level `mlflow.` methods in MLFlowTracker
@@ -198,12 +189,18 @@ class MLFlowTracker(
         node_tags: dict,
         node_kwargs: dict,
         result: Any,
+        success: bool = True,
         **kwargs,
     ):
         """Log materializers and final vars as artifacts"""
+        if not success:
+            return
+
         # log DataSavers as artifacts
         # TODO refactor if/else as `handle_materializers()`
         if node_tags.get("hamilton.data_saver") is True:
+            if not isinstance(result, Mapping):
+                return
             # don't log mlflow materializers as artifact since they already create models
             # instead, use the Materializer metadata to add metadata to registered models
             if node_tags["hamilton.data_saver.sink"] == "mlflow":

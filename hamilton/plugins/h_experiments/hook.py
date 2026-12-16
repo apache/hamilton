@@ -23,11 +23,13 @@ import logging
 import os
 import string
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from hamilton import graph_types, lifecycle
+from hamilton.io.utils import get_path_from_metadata
 from hamilton.plugins.h_experiments.cache import JsonCache
 
 logger = logging.getLogger(__name__)
@@ -120,13 +122,12 @@ class ExperimentTracker(
         validate_string_input(experiment_name)
 
         self.experiment_name = experiment_name
-        self.cache = JsonCache(cache_path=base_directory)
+        base_path = Path(base_directory).resolve()
+        self.cache = JsonCache(cache_path=str(base_path))
         self.run_id = str(uuid.uuid4())
 
-        self.init_directory = Path.cwd()
-        self.run_directory = (
-            Path(base_directory).resolve().joinpath(self.experiment_name, self.run_id)
-        )
+        self._directory_before_saver: Path | None = None
+        self.run_directory = base_path / self.experiment_name / self.run_id
         self.run_directory.mkdir(exist_ok=True, parents=True)
 
         self.graph_hash: str = ""
@@ -169,26 +170,40 @@ class ExperimentTracker(
             self.overrides = [NodeOverride(name=k, value=v) for k, v in overrides.items()]
 
     def run_before_node_execution(self, *args, node_tags: dict, **kwargs):
-        """Move to run directory before executing materializer"""
+        """Move to the run directory before executing a saver."""
         if node_tags.get("hamilton.data_saver") is True:
-            os.chdir(self.run_directory)  # before materialization
+            previous_directory = Path.cwd()
+            os.chdir(self.run_directory)
+            self._directory_before_saver = previous_directory
+
+    def _restore_directory(self) -> None:
+        if self._directory_before_saver is not None:
+            os.chdir(self._directory_before_saver)
+            self._directory_before_saver = None
 
     def run_after_node_execution(
-        self, *, node_name: str, node_tags: dict, node_kwargs: dict, result: Any, **kwargs
+        self,
+        *,
+        node_name: str,
+        node_tags: dict,
+        node_kwargs: dict,
+        result: Any,
+        success: bool = True,
+        **kwargs,
     ):
-        """Move back to init directory after executing materializer.
-        Then, save materialization metadata
-        """
-        if node_tags.get("hamilton.data_saver") is True:
-            if "path" in result:
-                path = result["path"]
-            elif "file_metadata" in result:
-                path = result["file_metadata"]["path"]
-            else:
+        """Record file materialization metadata and restore the caller's directory."""
+        if node_tags.get("hamilton.data_saver") is not True:
+            return
+
+        try:
+            if not success or not isinstance(result, Mapping):
+                return
+            path = get_path_from_metadata(result)
+            if path is None:
                 logger.warning(
-                    f"Materialization result from node={node_name} has no recordable path: {result}. Materializer must have either "
-                    f"'path' or 'file_metadata' keys."
+                    "Saver %s returned metadata without a recordable file path.", node_name
                 )
+                return
             self.materializers.append(
                 NodeMaterializer(
                     source_nodes=list(node_kwargs.keys()),
@@ -197,10 +212,12 @@ class ExperimentTracker(
                     data_saver=node_tags["hamilton.data_saver.classname"],
                 )
             )
-            os.chdir(self.init_directory)  # after materialization
+        finally:
+            self._restore_directory()
 
     def run_after_graph_execution(self, *, success: bool, **kwargs):
         """Encode run metadata as JSON and store in cache"""
+        self._restore_directory()
         run_data = dict(
             experiment=self.experiment_name,
             run_id=self.run_id,

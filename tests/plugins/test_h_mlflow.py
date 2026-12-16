@@ -21,7 +21,10 @@ import pytest
 
 pytest.importorskip("mlflow")
 
-from hamilton import graph_types
+from hamilton import driver, graph_types
+from hamilton.ad_hoc_utils import create_temporary_module
+from hamilton.function_modifiers import datasaver
+from hamilton.io.materialization import to
 from hamilton.plugins.h_mlflow import MLFlowTracker
 
 
@@ -64,3 +67,54 @@ def test_mlflow_tracker_status_failure(mock_mlflow):
 
     tracker.client.set_terminated.assert_called_once_with("1", status="FAILED")
     mock_mlflow.end_run.assert_called_once_with(status="FAILED")
+
+
+@patch("hamilton.plugins.h_mlflow.mlflow")
+def test_mlflow_tracker_preserves_saver_failure(mock_mlflow):
+    @datasaver()
+    def failing_export() -> dict:
+        raise RuntimeError("export failed")
+
+    tracker = MLFlowTracker()
+    dr = (
+        driver.Builder()
+        .with_modules(create_temporary_module(failing_export))
+        .with_adapters(tracker)
+        .build()
+    )
+
+    with pytest.raises(RuntimeError, match="export failed"):
+        dr.execute(["failing_export"])
+
+    tracker.client.log_artifact.assert_not_called()
+    mock_mlflow.end_run.assert_called_once_with(status="FAILED")
+
+
+@patch("hamilton.plugins.h_mlflow.mlflow")
+def test_mlflow_tracker_logs_only_file_artifacts(mock_mlflow, tmp_path):
+    @datasaver()
+    def missing_path() -> dict:
+        return {"file_metadata": {}}
+
+    def orders() -> str:
+        return "order-1"
+
+    path = str(tmp_path / "orders.txt")
+    tracker = MLFlowTracker()
+    dr = (
+        driver.Builder()
+        .with_modules(create_temporary_module(missing_path, orders))
+        .with_materializers(
+            to.memory(id="preview", dependencies=["orders"]),
+            to.file(id="file_export", dependencies=["orders"], path=path),
+        )
+        .with_adapters(tracker)
+        .build()
+    )
+
+    results = dr.execute(["missing_path", "preview", "file_export"])
+
+    assert results["preview"] == "order-1"
+    assert results["missing_path"] == {"file_metadata": {}}
+    tracker.client.log_artifact.assert_called_once_with(tracker.run_id, path, "file_export")
+    mock_mlflow.end_run.assert_called_once_with(status="FINISHED")
