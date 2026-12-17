@@ -656,6 +656,9 @@ with something all together, augment it, or delegate it.</p>
 
 </dd></dl>
 
+<p><code class="docutils literal notranslate"><span class="pre">PDBDebugger</span></code> is currently unsupported by <code class="docutils literal notranslate"><span class="pre">AsyncDriver</span></code>, which does
+not support adapters that replace node execution. To debug an async node,
+place <code class="docutils literal notranslate"><span class="pre">pdb.set_trace()</span></code> directly in the node function instead.</p>
 <section id="using-pdbdebugger-with-parallelizable">
 <h2>Using PDBDebugger with Parallelizable<a class="headerlink" href="#using-pdbdebugger-with-parallelizable" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">PDBDebugger</span></code> is not a good fit for parallel or multithreaded task-based

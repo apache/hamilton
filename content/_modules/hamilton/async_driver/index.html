@@ -711,6 +711,11 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">    """</span>
 
     <span class="n">adapter_set</span> <span class="o">=</span> <span class="n">lifecycle_base</span><span class="o">.</span><span class="n">LifecycleAdapterSet</span><span class="p">(</span><span class="o">*</span><span class="n">adapters</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">adapter_set</span><span class="o">.</span><span class="n">does_method</span><span class="p">(</span><span class="s2">"do_node_execute"</span><span class="p">,</span> <span class="n">is_async</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"AsyncDriver does not support adapters implementing do_node_execute, "</span>
+            <span class="s2">"including PDBDebugger. Use execution hooks or debug the node function directly."</span>
+        <span class="p">)</span>
     <span class="c1"># this is using internal(ish) fields (.sync_hooks/.async_hooks) -- we should probably expose it</span>
     <span class="c1"># For now this is OK</span>
     <span class="c1"># Note those are dict[hook_name, list[hook]], so we have to flatten</span>

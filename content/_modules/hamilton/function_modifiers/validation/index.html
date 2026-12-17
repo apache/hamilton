@@ -641,6 +641,17 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">            :param kwargs:</span>
 <span class="sd">            :return: returns the original node output</span>
 <span class="sd">            """</span>
+            <span class="n">async_validator_names</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">validator_node</span> <span class="ow">in</span> <span class="n">validator_nodes</span><span class="p">:</span>
+                <span class="n">validation_result</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="n">validator_node</span><span class="o">.</span><span class="n">name</span><span class="p">]</span>
+                <span class="k">if</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">iscoroutine</span><span class="p">(</span><span class="n">validation_result</span><span class="p">):</span>
+                    <span class="n">validation_result</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+                    <span class="n">async_validator_names</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">validator_name_map</span><span class="p">[</span><span class="n">validator_node</span><span class="o">.</span><span class="n">name</span><span class="p">]</span><span class="o">.</span><span class="n">name</span><span class="p">())</span>
+            <span class="k">if</span> <span class="n">async_validator_names</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Validator '</span><span class="si">{</span><span class="n">async_validator_names</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">' returned a coroutine. "</span>
+                    <span class="sa">f</span><span class="s2">"Use AsyncDriver for async validators."</span>
+                <span class="p">)</span>
             <span class="n">failures</span> <span class="o">=</span> <span class="p">[]</span>
             <span class="k">for</span> <span class="n">validator_node</span> <span class="ow">in</span> <span class="n">validator_nodes</span><span class="p">:</span>
                 <span class="n">validator</span><span class="p">:</span> <span class="n">dq_base</span><span class="o">.</span><span class="n">DataValidator</span> <span class="o">=</span> <span class="n">validator_name_map</span><span class="p">[</span><span class="n">validator_node</span><span class="o">.</span><span class="n">name</span><span class="p">]</span>

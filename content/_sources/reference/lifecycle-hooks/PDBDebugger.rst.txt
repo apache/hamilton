@@ -8,6 +8,10 @@ lifecycle.PDBDebugger
    :members:
    :inherited-members:
 
+``PDBDebugger`` is currently unsupported by ``AsyncDriver``, which does
+not support adapters that replace node execution. To debug an async node,
+place ``pdb.set_trace()`` directly in the node function instead.
+
 Using PDBDebugger with Parallelizable
 -------------------------------------
 
