@@ -345,7 +345,9 @@ class StrictIndexTypePandasDataFrameResult(PandasDataFrameResult):
 class NumpyMatrixResult(ResultMixin):
     """Mixin for building a Numpy Matrix from the result of walking the graph.
 
-    All inputs to the build_result function are expected to be numpy arrays.
+    Outputs may be one-dimensional sequences, Python integers or floats, or NumPy numeric
+    or boolean scalars. Scalars are repeated to match the length of the sequences.
+    When every output is a scalar, the result has one row.
 
     .. code-block:: python
 
@@ -357,19 +359,22 @@ class NumpyMatrixResult(ResultMixin):
     """
 
     @staticmethod
+    def _is_scalar(val: Any) -> bool:
+        """Whether val is a single python or numpy number, to be repeated for every row."""
+        return isinstance(val, (int, float, np.number, np.bool_))
+
+    @staticmethod
     def build_result(**outputs: dict[str, Any]) -> np.matrix:
-        """Builds a numpy matrix from the passed in, inputs.
+        """Builds a NumPy matrix with one column per output, in the order provided.
 
-        Note: this does not check that the inputs are all numpy arrays/array like things.
-
-        :param outputs: function_name -> np.array.
-        :return: numpy matrix
+        :param outputs: Output names mapped to sequences or supported scalars.
+        :return: NumPy matrix.
         """
         # TODO check inputs are all numpy arrays/array like things -- else error
         num_rows = -1
         columns_with_lengths = collections.OrderedDict()
         for col, val in outputs.items():  # assumption is fixed order
-            if isinstance(val, (int, float)):  # TODO add more things here
+            if NumpyMatrixResult._is_scalar(val):
                 columns_with_lengths[(col, 1)] = val
             else:
                 length = len(val)
@@ -384,9 +389,11 @@ class NumpyMatrixResult(ResultMixin):
                         f"Got {length} for {col} instead of {num_rows}."
                     )
                 columns_with_lengths[(col, num_rows)] = val
+        if num_rows == -1:
+            num_rows = 1  # only scalars: a single row
         list_of_columns = []
         for (col, length), val in columns_with_lengths.items():
-            if length != num_rows and length == 1:
+            if NumpyMatrixResult._is_scalar(val):
                 list_of_columns.append([val] * num_rows)  # expand single values into a full row
             elif length == num_rows:
                 list_of_columns.append(list(val))
