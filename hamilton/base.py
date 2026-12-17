@@ -345,7 +345,9 @@ class StrictIndexTypePandasDataFrameResult(PandasDataFrameResult):
 class NumpyMatrixResult(ResultMixin):
     """Mixin for building a Numpy Matrix from the result of walking the graph.
 
-    All inputs to the build_result function are expected to be numpy arrays.
+    Outputs may be one-dimensional sequences, Python integers or floats, or NumPy numeric
+    or boolean scalars. Scalars are repeated to match the length of the sequences.
+    When every output is a scalar, the result has one row.
 
     .. code-block:: python
 
@@ -363,12 +365,10 @@ class NumpyMatrixResult(ResultMixin):
 
     @staticmethod
     def build_result(**outputs: dict[str, Any]) -> np.matrix:
-        """Builds a numpy matrix from the passed in, inputs.
+        """Builds a NumPy matrix with one column per output, in the order provided.
 
-        Note: this does not check that the inputs are all numpy arrays/array like things.
-
-        :param outputs: function_name -> np.array.
-        :return: numpy matrix
+        :param outputs: Output names mapped to sequences or supported scalars.
+        :return: NumPy matrix.
         """
         # TODO check inputs are all numpy arrays/array like things -- else error
         num_rows = -1
