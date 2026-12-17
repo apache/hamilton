@@ -20,6 +20,18 @@
 
 # Guidance on how to contribute
 
+For optional agent assistance, open the relevant skill from a trusted checkout and
+ask your agent to follow it from the repository root. No plugin install is required.
+
+- [author-hamilton](.github/skills/author-hamilton/SKILL.md) — plan or implement a repository change.
+- [review-hamilton](.github/skills/review-hamilton/SKILL.md) — rank open PRs, inspect CI safety, review a PR or learn from resolved feedback.
+
+For example, ask “Use review-hamilton for CI safety only on PR 1751.”
+Run `python -m pytest dev_tools/skills` for the helper and evaluation tests.
+See [blind replay instructions](dev_tools/skills/evaluation/README.md) when changing guidance.
+
+For building a dataflow, see [the DAG workflow](.claude-plugin/skills/hamilton-dev-workflow/SKILL.md).
+
 > All contributions to this project will be released under the [Apache 2.0 License](LICENSE). .
 > By submitting a pull request or filing a bug, issue, or
 > feature request, you are agreeing to comply with this waiver of copyright interest.

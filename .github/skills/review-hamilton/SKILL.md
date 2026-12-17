@@ -1,0 +1,31 @@
+---
+name: review-hamilton
+description: Rank the apache/hamilton backlog, assess CI safety only, review selected PRs or propose lessons from resolved feedback. Accepts an optional roadmap.
+argument-hint: '[queue|ci-only <PR>|review <PR>|learn <PR>] [roadmap]'
+---
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Review Hamilton contributions
+
+Read the [shared index](../shared/index.md) from a trusted checkout before
+collection. Advice only. A public skill cannot grant privileges.
+
+- **Queue or no input** — use the queue collector. Show each open PR once in
+  rank order with target, age, review and CI state, risk, related PRs, gaps,
+  owner and next action. Investigate CI waits first, then revised responses,
+  approved work, remaining review, author waits and drafts. Oldest first within
+  a group. Verify possible blocks against check details. Missing checks or a
+  pending rollup alone cannot establish an approval wait. Path count estimates
+  scope only. Highlight execution, API and persistence risks even for tiny edits.
+  Same base and head can share source analysis. Shared paths on the same target
+  suggest comparison only. Keep discussions, CI and decisions separate. Check
+  totals and duplicates. Flag partial rows first and treat overlap with them as
+  unknown. Retry transient failures from scratch. For rejected paths inspect
+  escaped tree data by object ID and keep the remaining rows available.
+  Report zero explicitly. Stop before individual assessments.
+- **CI only** — follow [safety](safety.md) and stop.
+- **Review** — follow [safety](safety.md) then [full review](review.md).
+- **Learn** — use [resolved feedback](learn.md) only on request.
+
+For selected routes ask for a positive PR number if missing or invalid.
+Handle multiple selections independently, each with fresh evidence.
