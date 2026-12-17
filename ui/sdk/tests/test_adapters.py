@@ -19,9 +19,10 @@ import asyncio
 import os.path
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
-from hamilton import driver, lifecycle
+from hamilton import base, driver, lifecycle
 from hamilton.io.materialization import to
 from hamilton_sdk import adapters
 
@@ -147,6 +148,26 @@ def test_result_builder_task_run_carries_a_result_summary():
     # process_result profiled the built dict rather than falling back to a failure summary.
     assert summaries[0]["type"] == "dict"
     assert summaries[0]["value"]["value"].keys() == {"a", "b", "c"}
+
+
+def test_result_builder_task_run_profiles_the_built_dataframe():
+    client = RecordingClient()
+    result = _run_and_record(["b", "c"], {"a": 1}, client, base.PandasDataFrameResult())
+
+    pd.testing.assert_frame_equal(result, pd.DataFrame({"b": [3], "c": [6]}))
+    attributes = {
+        a["name"]: a for a in client.all_attributes if a and a["node_name"] == "_result_builder"
+    }
+    summary = attributes["result_summary"]
+    assert summary["type"] == "dagworks_describe"
+    assert summary["schema_version"] == 3
+    assert summary["value"].keys() == {"b", "c"}
+    assert summary["value"]["b"]["mean"] == 3
+    assert summary["value"]["c"]["mean"] == 6
+    schema = attributes["Schema"]
+    assert schema["type"] == "schema"
+    assert schema["schema_version"] == 1
+    assert schema["value"].keys() >= {"b", "c"}
 
 
 def test_result_builder_task_run_not_emitted_on_failure():

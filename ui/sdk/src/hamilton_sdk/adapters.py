@@ -393,35 +393,16 @@ class HamiltonTracker(
         tracking_state = self.tracking_states[run_id]
         task_run.end_time = datetime.datetime.now(UTC)
 
-        other_results = []
         if success:
             task_run.status = Status.SUCCESS
             task_run.result_type = type(result)
             result_summary, schema, additional_attributes = runs.process_result(result, node_)
             if result_summary is None:
-                result_summary = {
-                    "observability_type": "observability_failure",
-                    "observability_schema_version": "0.0.3",
-                    "observability_value": {
-                        "type": str(str),
-                        "value": "Failed to process result.",
-                    },
-                }
-            other_results = ([schema] if schema is not None else []) + additional_attributes
-
+                result_summary = _observability_failure_summary()
             task_run.result_summary = result_summary
-            task_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name="result_summary",
-                type=task_run.result_summary["observability_type"],
-                # 0.0.3 -> 3
-                schema_version=int(
-                    task_run.result_summary["observability_schema_version"].split(".")[-1]
-                ),
-                value=task_run.result_summary["observability_value"],
-                attribute_role="result_summary",
+            attributes = _result_attributes(
+                get_node_name(node_, task_id), result_summary, schema, additional_attributes
             )
-
         else:
             task_run.status = Status.FAILURE
             task_run.is_in_sample = True  # override any sampling
@@ -429,30 +410,19 @@ class HamiltonTracker(
                 task_run.error = runs.serialize_data_quality_error(error)
             else:
                 task_run.error = traceback.format_exception(type(error), error, error.__traceback__)
-            task_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name="stack_trace",
-                type="error",
-                schema_version=1,
-                value={
-                    "stack_trace": task_run.error,
-                },
-                attribute_role="error",
-            )
+            attributes = [
+                dict(
+                    node_name=get_node_name(node_, task_id),
+                    name="stack_trace",
+                    type="error",
+                    schema_version=1,
+                    value={
+                        "stack_trace": task_run.error,
+                    },
+                    attribute_role="error",
+                )
+            ]
 
-        # `result_summary` or "error" is first because the order influences UI display order
-        attributes = [task_attr]
-        for i, other_result in enumerate(other_results):
-            other_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name=other_result.get("name", f"Attribute {i + 1}"),  # retrieve name if specified
-                type=other_result["observability_type"],
-                # 0.0.3 -> 3
-                schema_version=int(other_result["observability_schema_version"].split(".")[-1]),
-                value=other_result["observability_value"],
-                attribute_role="result_summary",
-            )
-            attributes.append(other_attr)
         tracking_state.update_task(node_.name, task_run)
         task_update = dict(
             node_template_name=node_.name,
@@ -703,33 +673,16 @@ class AsyncHamiltonTracker(
         task_run = self.task_runs[run_id][node_.name]
         tracking_state = self.tracking_states[run_id]
         task_run.end_time = datetime.datetime.now(UTC)
-        other_results = []
 
         if success:
             task_run.status = Status.SUCCESS
             task_run.result_type = type(result)
-            result_summary, schema, additional = runs.process_result(result, node_)  # add node
-            other_results = ([schema] if schema is not None else []) + additional
+            result_summary, schema, additional_attributes = runs.process_result(result, node_)
             if result_summary is None:
-                result_summary = {
-                    "observability_type": "observability_failure",
-                    "observability_schema_version": "0.0.3",
-                    "observability_value": {
-                        "type": str(str),
-                        "value": "Failed to process result.",
-                    },
-                }
+                result_summary = _observability_failure_summary()
             task_run.result_summary = result_summary
-            task_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name="result_summary",
-                type=task_run.result_summary["observability_type"],
-                # 0.0.3 -> 3
-                schema_version=int(
-                    task_run.result_summary["observability_schema_version"].split(".")[-1]
-                ),
-                value=task_run.result_summary["observability_value"],
-                attribute_role="result_summary",
+            attributes = _result_attributes(
+                get_node_name(node_, task_id), result_summary, schema, additional_attributes
             )
         else:
             task_run.status = Status.FAILURE
@@ -737,29 +690,19 @@ class AsyncHamiltonTracker(
                 task_run.error = runs.serialize_data_quality_error(error)
             else:
                 task_run.error = traceback.format_exception(type(error), error, error.__traceback__)
-            task_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name="stack_trace",
-                type="error",
-                schema_version=1,
-                value={
-                    "stack_trace": task_run.error,
-                },
-                attribute_role="error",
-            )
+            attributes = [
+                dict(
+                    node_name=get_node_name(node_, task_id),
+                    name="stack_trace",
+                    type="error",
+                    schema_version=1,
+                    value={
+                        "stack_trace": task_run.error,
+                    },
+                    attribute_role="error",
+                )
+            ]
 
-        attributes = [task_attr]
-        for i, other_result in enumerate(other_results):
-            other_attr = dict(
-                node_name=get_node_name(node_, task_id),
-                name=other_result.get("name", f"Attribute {i + 1}"),  # retrieve name if specified
-                type=other_result["observability_type"],
-                # 0.0.3 -> 3
-                schema_version=int(other_result["observability_schema_version"].split(".")[-1]),
-                value=other_result["observability_value"],
-                attribute_role="result_summary",
-            )
-            attributes.append(other_attr)
         tracking_state.update_task(get_node_name(node_, task_id), task_run)
         task_update = dict(
             node_template_name=node_.name,
