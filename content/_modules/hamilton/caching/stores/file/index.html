@@ -532,6 +532,7 @@ s=d.getElementsByTagName('script')[0];
 <span class="c1"># under the License.</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">inspect</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pickle</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">shutil</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
@@ -666,9 +667,23 @@ s=d.getElementsByTagName('script')[0];
         <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
 
 
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_result_entry</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Result entries are written at `self.path / data_version` without a suffix.</span>
+<span class="sd">        Materialized payloads always get a `.{saver.name()}` suffix (see `_materialized_path`).</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span> <span class="ow">and</span> <span class="n">path</span><span class="o">.</span><span class="n">suffix</span> <span class="o">==</span> <span class="s2">""</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">delete_expired</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">for</span> <span class="n">file_path</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">iterdir</span><span class="p">():</span>
-            <span class="n">stored_result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_load_result_from_path</span><span class="p">(</span><span class="n">file_path</span><span class="p">)</span>
+            <span class="c1"># skip materialized payloads (e.g., `.json`, `.parquet`); they aren't `StoredResult`</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_result_entry</span><span class="p">(</span><span class="n">file_path</span><span class="p">):</span>
+                <span class="k">continue</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">stored_result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_load_result_from_path</span><span class="p">(</span><span class="n">file_path</span><span class="p">)</span>
+            <span class="k">except</span> <span class="p">(</span><span class="n">pickle</span><span class="o">.</span><span class="n">UnpicklingError</span><span class="p">,</span> <span class="ne">EOFError</span><span class="p">):</span>
+                <span class="c1"># not a `StoredResult` (foreign or corrupted file); leave it untouched</span>
+                <span class="k">continue</span>
             <span class="k">if</span> <span class="n">stored_result</span> <span class="ow">and</span> <span class="n">stored_result</span><span class="o">.</span><span class="n">expired</span><span class="p">:</span>
                 <span class="n">file_path</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
 

@@ -1363,7 +1363,7 @@ s=d.getElementsByTagName('script')[0];
             <span class="p">)</span>
             <span class="c1"># if the data version is unhashable, we need to set a random suffix to the cache_key</span>
             <span class="c1"># to prevent the cache from thinking this value is constant, causing a cache hit.</span>
-            <span class="n">data_version</span> <span class="o">=</span> <span class="s2">"&lt;unhashable&gt;"</span> <span class="o">+</span> <span class="sa">f</span><span class="s2">"_</span><span class="si">{</span><span class="n">uuid</span><span class="o">.</span><span class="n">uuid4</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span>
+            <span class="n">data_version</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"unhashable_</span><span class="si">{</span><span class="n">uuid</span><span class="o">.</span><span class="n">uuid4</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span>
 
         <span class="k">return</span> <span class="n">data_version</span>
 
