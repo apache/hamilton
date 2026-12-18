@@ -215,13 +215,11 @@ class SQLiteMetadataStore(MetadataStore):
         self.connection.commit()
 
     def delete_all(self) -> None:
-        """Delete all existing tables from the database"""
-        cur = self.connection.cursor()
-
-        for table_name in ["run_ids", "history", "cache_metadata"]:
-            cur.execute(f"DROP TABLE IF EXISTS {table_name};")
-
-        self.connection.commit()
+        """Clear stored metadata while keeping the schema available for new runs."""
+        with self.connection as connection:
+            connection.execute("DELETE FROM history")
+            connection.execute("DELETE FROM cache_metadata")
+            connection.execute("DELETE FROM run_ids")
 
     def exists(self, cache_key: str) -> bool:
         """boolean check if a ``data_version`` is found for ``cache_key``
