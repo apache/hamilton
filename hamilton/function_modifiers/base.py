@@ -449,6 +449,8 @@ class NodeTransformer(SubDAGModifier):
         """
         non_final_nodes = set()
         for node_ in nodes:
+            if node_._exclude_from_final_nodes:
+                continue
             for dep in node_.input_types:
                 non_final_nodes.add(dep)
         return [
@@ -456,6 +458,7 @@ class NodeTransformer(SubDAGModifier):
             for node_ in nodes
             if node_.name not in non_final_nodes
             and not node_.tags.get(NodeTransformer.NON_FINAL_TAG)
+            and not node_._exclude_from_final_nodes
         ]
 
     @staticmethod

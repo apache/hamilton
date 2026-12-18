@@ -166,3 +166,19 @@ def test_add_fn_metadata():
     ]
     assert len(nodes_with_fn_pointer) == len(nodes)
     assert all([n.originating_functions == (test_add_fn_metadata,) for n in nodes])
+
+
+def test_select_nodes_ignores_excluded_sink_in_final_nodes():
+    nodes = _create_node_set({"a": [], "save_a": ["a"]})
+    nodes[1]._exclude_from_final_nodes = True
+
+    copied_sink = nodes[1].copy_with(tags={"k": "v"})
+    assert copied_sink._exclude_from_final_nodes is True
+
+    nodes_with_copy = [nodes[0], copied_sink]
+    assert [n.name for n in NodeTransformer.select_nodes(None, nodes_with_copy)] == ["a"]
+    assert sorted(n.name for n in NodeTransformer.select_nodes(..., nodes_with_copy)) == [
+        "a",
+        "save_a",
+    ]
+    assert [n.name for n in NodeTransformer.select_nodes("save_a", nodes_with_copy)] == ["save_a"]

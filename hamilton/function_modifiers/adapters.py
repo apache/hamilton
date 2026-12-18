@@ -597,6 +597,7 @@ class SaveToDecorator(SingleNodeNodeTransformer):
                 "hamilton.data_saver.classname": f"{saver_cls.__qualname__}",
             },
         )
+        save_node._exclude_from_final_nodes = True
         return save_node
 
     def transform_node(
