@@ -19,6 +19,7 @@ import os
 import re
 import sqlite3
 import time
+from collections.abc import Mapping
 from datetime import datetime
 from os import PathLike
 from pathlib import Path
@@ -64,6 +65,20 @@ def _is_query(query_or_table: str, operation: SqlOperation | None, legacy: bool)
     if "SELECT" in query_or_table:
         return True
     return not legacy and operation != "write" and _starts_with_select(query_or_table)
+
+
+def get_path_from_metadata(metadata: Mapping[str, Any]) -> str | None:
+    """Read an artifact path from custom saver metadata or Hamilton's file metadata."""
+    path = metadata.get("path")
+    if path is None:
+        file_metadata = metadata.get(FILE_METADATA)
+        if isinstance(file_metadata, Mapping):
+            path = file_metadata.get("path")
+    if isinstance(path, (str, PathLike)):
+        path = os.fspath(path)
+        if isinstance(path, str) and path:
+            return path
+    return None
 
 
 def get_file_metadata(path: str | Path | PathLike) -> dict[str, Any]:

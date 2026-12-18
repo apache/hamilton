@@ -32,6 +32,7 @@ from hamilton.execution.executors import (
     SynchronousLocalTaskExecutor,
 )
 from hamilton.function_modifiers import cache as cache_decorator
+from hamilton.function_modifiers import datasaver
 
 # `metadata_store` and `result_store` are imported but not directly used because they
 # are pytest fixtures automatically provided to tests
@@ -502,6 +503,64 @@ def test_recompute_refreshes_persistent_cache_for_later_default_runs(tmp_path):
     resumed = driver.Builder().with_modules(module).with_cache(path=cache_path).build()
     assert resumed.execute(["rendered"], inputs=inputs) == {"rendered": "read:fresh"}
     check_execution(resumed.cache, did_not=["source_text", "rendered"])
+
+
+@pytest.mark.parametrize("legacy_metadata", [False, True], ids=["new_cache", "legacy_cache"])
+def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metadata):
+    @datasaver()
+    def save_orders(destination: str) -> dict:
+        path = Path(destination)
+        with path.open("a", encoding="utf-8") as output:
+            output.write("order-1\n")
+        return {"path": destination, "writes": len(path.read_text(encoding="utf-8").splitlines())}
+
+    module = ad_hoc_utils.create_temporary_module(save_orders)
+
+    def build(behavior="default"):
+        return (
+            driver.Builder()
+            .with_modules(module)
+            .with_cache(path=tmp_path / "cache", default_saver_behavior=behavior)
+            .build()
+        )
+
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    dr = build()
+
+    def execute(active_driver, path):
+        return active_driver.execute(["save_orders"], inputs={"destination": str(path)})[
+            "save_orders"
+        ]
+
+    first_result = execute(dr, first)
+    assert first_result == {"path": str(first), "writes": 1}
+    assert execute(dr, second) == {"path": str(second), "writes": 1}
+
+    if legacy_metadata:
+        # Both inputs used to share the first result via the saver name.
+        cache = dr.cache
+        run_id = cache.last_run_id
+        cache_key = cache.get_cache_key(run_id, "save_orders")
+        cache.result_store.set("save_orders__metadata", first_result)
+        cache.metadata_store.set(
+            cache_key=cache_key,
+            data_version="save_orders__metadata",
+            run_id=run_id,
+            node_name="save_orders",
+            code_version=cache.code_versions[run_id]["save_orders"],
+        )
+
+    expected_writes = 2 if legacy_metadata else 1
+    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    assert second.read_text(encoding="utf-8").splitlines() == ["order-1"] * expected_writes
+
+    refreshed = {"path": str(second), "writes": expected_writes + 1}
+    assert execute(build("recompute"), second) == refreshed
+    assert execute(build(), second) == refreshed
+    assert execute(build(), first) == first_result
+    assert first.read_text(encoding="utf-8") == "order-1\n"
 
 
 def test_disable_behavior(tmp_path):
