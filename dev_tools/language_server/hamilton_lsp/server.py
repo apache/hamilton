@@ -16,6 +16,7 @@
 # under the License.
 
 import inspect
+import logging
 import re
 
 from lsprotocol.types import (
@@ -51,6 +52,8 @@ from hamilton import ad_hoc_utils
 from hamilton.graph import FunctionGraph, create_graphviz_graph
 from hamilton.graph_types import HamiltonGraph
 from hamilton_lsp import __version__
+
+logger = logging.getLogger(__name__)
 
 
 def _type_to_string(type_: type):
@@ -203,15 +206,29 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
         symbols = []
 
         for node in server.h_graph.nodes:
-            origin = node.originating_functions[0]
             name = node.name
+            if not node.originating_functions:
+                logger.debug(
+                    "Node %s has no originating functions; skipping document symbol.", name
+                )
+                continue
+
+            origin = node.originating_functions[0]
+            try:
+                _, starting_line = inspect.getsourcelines(origin)
+            except (OSError, TypeError) as exc:
+                logger.debug(
+                    "Could not get source lines for node %s; skipping document symbol: %s",
+                    name,
+                    exc,
+                )
+                continue
+
             # get node type icon (function, inputs, config, materializers)
             node_kind = SymbolKind.Function
             if node.is_external_input:
                 node_kind = SymbolKind.Field
 
-            # get location
-            _, starting_line = inspect.getsourcelines(origin)
             loc = Location(
                 uri=params.text_document.uri,
                 range=Range(
