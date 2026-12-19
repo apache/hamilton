@@ -51,7 +51,7 @@ def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache
         hashes_to_evict = list(dict.fromkeys(history))
         if node_name in nodes_to_keep.keys():
             node_to_keep = nodes_to_keep[node_name]
-            hash_to_keep = graph_types.hash_source_code(node_to_keep.callable, strip=True)
+            hash_to_keep = graph_types.hash_function_source(node_to_keep.callable)
             # the current version may have no cached results yet, e.g. right after an edit
             if hash_to_keep in hashes_to_evict:
                 hashes_to_evict.remove(hash_to_keep)

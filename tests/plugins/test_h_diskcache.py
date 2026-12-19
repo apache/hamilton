@@ -253,3 +253,21 @@ def test_evict_all_except_on_fresh_cache(hook: h_diskcache.DiskCacheAdapter, nod
 
     assert eviction_counter == 0
     assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == dict()
+
+
+def test_eviction_keeps_running_version_after_source_edit(hook: h_diskcache.DiskCacheAdapter):
+    """Editing a file without reloading it should not evict the running function's results."""
+    module = ad_hoc_utils.create_module("def a(x: int) -> int:\n    return x + 1\n")
+    dr = driver.Builder().with_modules(module).with_adapters(hook).build()
+    assert dr.execute(["a"], inputs={"x": 1}) == {"a": 2}
+    running_hash = hook.used_nodes_hash["a"]
+
+    pathlib.Path(module.__file__).write_text("def a(x: int) -> int:\n    return x + 100\n")
+    assert dr.execute(["a"], inputs={"x": 1}) == {"a": 2}
+    assert dr.execute(["a"], inputs={"x": 2}) == {"a": 3}
+
+    h_diskcache.evict_all_except_driver(dr)
+
+    assert hook.cache.get((running_hash, 1)) == 2
+    assert hook.cache.get((running_hash, 2)) == 3
+    assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == {"a": [running_hash]}
