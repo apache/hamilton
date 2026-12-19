@@ -18,5 +18,8 @@ SHORT_LICENSE\.md
 # Third-party vendored code with its own license (MIT)
 .*databackend\.py
 
+# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
+original_script\.py
+
 # PKG-INFO (generated metadata)
 PKG-INFO
