@@ -279,6 +279,8 @@ class HamiltonCacheAdapter(
             str, dict[str, str | dict[str, str]]
         ] = {}  # {run_id: {node_name: key}} or {run_id: {node_name: {task_id: key}}}
         self._logs: dict[str, list[CachingEvent]] = {}  # {run_id: [logs]}
+        # Keep computed versions until persistence, including EXPAND nodes with no memory version.
+        self._pending_metadata: dict[tuple[str, str, str | None], str] = {}
 
     @property
     def last_run_id(self):
@@ -612,9 +614,11 @@ class HamiltonCacheAdapter(
         ):
             self.cache_keys[run_id][node_name] = cache_key
         elif node_role == NodeRoleInTaskExecution.INSIDE:
-            if self.cache_keys[run_id].get(node_name, SENTINEL) is SENTINEL:
-                self.cache_keys[run_id][node_name] = {}
-            self.cache_keys[run_id][node_name][task_id] = cache_key  # type: ignore ; we just initialized the nested dict
+            # Tasks of a mapped block may run on threads that share this adapter. `.setdefault()`
+            # is a single atomic step, so two tasks can't both find the nested dict missing
+            # and each create one, which would drop the entry of the task that wrote first.
+            tasks_cache_keys = self.cache_keys[run_id].setdefault(node_name, {})
+            tasks_cache_keys[task_id] = cache_key  # type: ignore ; `INSIDE` nodes hold a nested dict
         else:
             raise ValueError(
                 f"Received `{node_role}`. Unhandled `NodeRoleInTaskExecution`, please report this bug."
@@ -750,9 +754,9 @@ class HamiltonCacheAdapter(
         elif node_role == NodeRoleInTaskExecution.EXPAND:
             self.data_versions[run_id][node_name] = {}
         elif node_role == NodeRoleInTaskExecution.INSIDE:
-            if self.data_versions[run_id].get(node_name, SENTINEL) is SENTINEL:
-                self.data_versions[run_id][node_name] = {}
-            self.data_versions[run_id][node_name][task_id] = data_version  # type: ignore ; we just initialized the nested dict
+            # see `._set_cache_key()` for why this is `.setdefault()` and not check-then-create
+            tasks_data_versions = self.data_versions[run_id].setdefault(node_name, {})
+            tasks_data_versions[task_id] = data_version  # type: ignore ; `INSIDE` nodes hold a nested dict
         else:
             raise ValueError(
                 f"Received `{node_role}`. Unhandled `NodeRoleInTaskExecution`, please report this bug."
@@ -814,7 +818,7 @@ class HamiltonCacheAdapter(
             )
             # if the data version is unhashable, we need to set a random suffix to the cache_key
             # to prevent the cache from thinking this value is constant, causing a cache hit.
-            data_version = "<unhashable>" + f"_{uuid.uuid4()}"
+            data_version = f"unhashable_{uuid.uuid4()}"
 
         return data_version
 
@@ -1300,13 +1304,7 @@ class HamiltonCacheAdapter(
                 self._set_memory_metadata(
                     run_id=run_id, node_name=node_name, task_id=task_id, data_version=data_version
                 )
-                self._set_stored_metadata(
-                    run_id=run_id,
-                    node_name=node_name,
-                    task_id=task_id,
-                    cache_key=cache_key,
-                    data_version=data_version,
-                )
+                self._pending_metadata[run_id, node_name, task_id] = data_version
 
             return result
 
@@ -1387,13 +1385,7 @@ class HamiltonCacheAdapter(
             self._set_memory_metadata(
                 run_id=run_id, node_name=node_name, task_id=task_id, data_version=data_version
             )
-            self._set_stored_metadata(
-                run_id=run_id,
-                node_name=node_name,
-                task_id=task_id,
-                cache_key=cache_key,
-                data_version=data_version,
-            )
+            self._pending_metadata[run_id, node_name, task_id] = data_version
 
         return result
 
@@ -1410,9 +1402,10 @@ class HamiltonCacheAdapter(
     ):
         """Get the cache_key and data_version stored in memory (respectively from
         pre_node_execute and do_node_execute) and store the result in result_store
-        if it doesn't exist.
+        if it doesn't exist. Publish computed metadata only after result storage succeeds.
         """
         node_name = node_.name
+        pending_version = self._pending_metadata.pop((run_id, node_name, task_id), SENTINEL)
 
         if success is False:
             self._log_event(
@@ -1430,9 +1423,11 @@ class HamiltonCacheAdapter(
             CachingBehavior.RECOMPUTE,
         ):
             cache_key = self.get_cache_key(run_id=run_id, node_name=node_name, task_id=task_id)
-            data_version = self.get_data_version(
-                run_id=run_id, node_name=node_name, task_id=task_id, cache_key=cache_key
-            )
+            data_version = pending_version
+            if data_version is SENTINEL:
+                data_version = self.get_data_version(
+                    run_id=run_id, node_name=node_name, task_id=task_id, cache_key=cache_key
+                )
             assert data_version is not SENTINEL
 
             # TODO clean up this logic
@@ -1468,4 +1463,12 @@ class HamiltonCacheAdapter(
                     actor="result_store",
                     event_type=CachingEventType.SET_RESULT,
                     value=data_version,
+                )
+            if pending_version is not SENTINEL:
+                self._set_stored_metadata(
+                    run_id=run_id,
+                    node_name=node_name,
+                    task_id=task_id,
+                    cache_key=cache_key,
+                    data_version=data_version,
                 )

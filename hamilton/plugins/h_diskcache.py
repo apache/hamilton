@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+import warnings
 from typing import Any
 
 import diskcache
@@ -32,8 +33,13 @@ def _bytes_to_mb(kb: int) -> float:
 def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache) -> int:
     """Evicts all nodes and node version except those passed.
     Remaining nodes may have multiple entries for different input values
+
+    Run it while no driver is executing against the same cache: the node history is read,
+    evicted and rewritten as separate steps, like the adapter itself does after each run.
     """
-    nodes_history: dict[str, list[str]] = cache.get(key=DiskCacheAdapter.nodes_history_key)  # type: ignore
+    nodes_history: dict[str, list[str]] = cache.get(
+        key=DiskCacheAdapter.nodes_history_key, default=dict()
+    )  # type: ignore
 
     new_nodes_history = dict()
     eviction_counter = 0
@@ -41,13 +47,17 @@ def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache
         if len(history) < 1:
             continue
 
+        # a hash appears once per cache miss, so a node run with several inputs repeats it
+        hashes_to_evict = list(dict.fromkeys(history))
         if node_name in nodes_to_keep.keys():
             node_to_keep = nodes_to_keep[node_name]
             hash_to_keep = graph_types.hash_source_code(node_to_keep.callable, strip=True)
-            history.remove(hash_to_keep)
-            new_nodes_history[node_name] = [hash_to_keep]
+            # the current version may have no cached results yet, e.g. right after an edit
+            if hash_to_keep in hashes_to_evict:
+                hashes_to_evict.remove(hash_to_keep)
+                new_nodes_history[node_name] = [hash_to_keep]
 
-        for hash_to_evict in history:
+        for hash_to_evict in hashes_to_evict:
             cache.evict(tag=f"{node_name}.{hash_to_evict}")
             eviction_counter += 1
 
@@ -104,11 +114,13 @@ class DiskCacheAdapter(
         )  # type: ignore
         self.used_nodes_hash: dict[str, str] = dict()
 
-        logger.warning(
+        warnings.warn(
             "The `DiskCacheAdapter` is deprecated and will be removed in Hamilton 2.0. "
             "Consider enabling the core caching feature via `Builder.with_cache()`. "
             "This might not be 1-to-1 replacement, so please reach out if there are missing features. "
-            "See https://hamilton.apache.org/concepts/caching/ to learn more."
+            "See https://hamilton.apache.org/concepts/caching/ to learn more.",
+            FutureWarning,
+            stacklevel=2,
         )
 
     def run_before_graph_execution(self, *, graph: graph_types.HamiltonGraph, **kwargs):

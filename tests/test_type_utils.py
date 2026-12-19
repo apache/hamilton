@@ -205,6 +205,35 @@ def test_get_type_as_string(type_):
         pytest.fail(f"test get_type_as_string raised: {e}")
 
 
+@pytest.mark.parametrize(
+    ("type_", "expected"),
+    [
+        (list[list[int]], "list[list[int]]"),
+        (dict[str, list[int]], "dict[str, list[int]]"),
+        (dict[str, list[X]], "dict[str, list[X]]"),
+        (list[typing.Mapping[str, int]], "list[Mapping[str, int]]"),
+        (typing.Mapping[str, list[int]], "Mapping[str, list[int]]"),
+        (list[Annotated[int, "metadata"]], "list[int]"),
+        (Annotated[dict[str, list[X]], "metadata"], "dict[str, list[X]]"),
+    ],
+)
+def test_get_type_as_string_preserves_nested_arguments(type_, expected):
+    assert htypes.get_type_as_string(type_) == expected
+
+
+@pytest.mark.parametrize(
+    ("type_", "expected"),
+    [
+        (tuple[int, ...], "tuple"),
+        (typing.Callable[[int], str], "Callable"),
+        (typing.Literal["first", "second"], "Literal"),
+        (list["X"], "list"),
+    ],
+)
+def test_get_type_as_string_keeps_unnamed_argument_fallback(type_, expected):
+    assert htypes.get_type_as_string(type_) == expected
+
+
 def test_type_as_string_with_annotated_type():
     """Tests the custom_subclass_check"""
     type_string = htypes.get_type_as_string(Annotated[int, "metadata"])  # type: ignore

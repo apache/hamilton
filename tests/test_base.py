@@ -46,6 +46,20 @@ def test_numpymatrixresult_raise_length_mismatch():
         base.NumpyMatrixResult().build_result(**outputs)
 
 
+def test_numpymatrixresult_numpy_integer_scalar():
+    """Numpy integer scalars (e.g. the result of `arr.sum()`) are scalars, not sequences."""
+    outputs = collections.OrderedDict(a=np.array([1, 2, 3]), b=np.int64(5))
+    actual = base.NumpyMatrixResult().build_result(**outputs)
+    testing.assert_array_equal(actual, np.array([[1, 5], [2, 5], [3, 5]]))
+
+
+def test_numpymatrixresult_scalars_only():
+    """If every output is a scalar we get a single row, rather than an empty matrix."""
+    outputs = collections.OrderedDict(a=1, b=2.5, c=3)
+    actual = base.NumpyMatrixResult().build_result(**outputs)
+    testing.assert_array_equal(actual, np.array([[1, 2.5, 3]]))
+
+
 def test_SimplePythonGraphAdapter():
     """Tests that it delegates as intended"""
 

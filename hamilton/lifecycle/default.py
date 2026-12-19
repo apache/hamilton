@@ -25,6 +25,7 @@ import pprint
 import random
 import shelve
 import time
+import warnings
 from collections.abc import Callable
 from functools import partial
 from typing import Any, Union
@@ -174,7 +175,7 @@ class PrintLn(NodeExecutionHook):
             else:
                 message += f" Error: \n{pprint.pformat(error)}"
         self.print_fn(message)
-        del self.timer_dict[node_name]
+        del self.timer_dict[node_unique_id]
 
 
 class PDBDebugger(NodeExecutionHook, NodeExecutionMethod):
@@ -367,11 +368,13 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         self.used_nodes_hash: dict[str, str] = dict()
         self.cache.close()
 
-        logger.warning(
+        warnings.warn(
             "The `CacheAdapter` is deprecated and will be removed in Hamilton 2.0. "
             "Consider enabling the core caching feature via `Builder.with_cache()`. "
             "This might not be 1-to-1 replacement, so please reach out if there are missing features. "
-            "See https://hamilton.apache.org/concepts/caching/ to learn more."
+            "See https://hamilton.apache.org/concepts/caching/ to learn more.",
+            FutureWarning,
+            stacklevel=2,
         )
 
     def run_before_graph_execution(self, *, graph: HamiltonGraph, **kwargs):
