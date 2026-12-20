@@ -171,7 +171,16 @@ def queue():
             "broad/core/build"
             if len(r["paths"]) > 5
             or any(
-                p.startswith(("hamilton/", ".github/", "scripts/", "pyproject.toml"))
+                p.startswith(
+                    (
+                        "hamilton/",
+                        ".github/",
+                        ".agents/skills/",
+                        ".claude/skills/",
+                        "scripts/",
+                        "pyproject.toml",
+                    )
+                )
                 for p in r["paths"]
             )
             else "contained by path count"
