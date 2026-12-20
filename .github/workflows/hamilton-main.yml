@@ -20,6 +20,8 @@ on:
     branches:
         - main
     paths:
+        - '.agents/skills/**'
+        - '.claude/skills/**'
         - '.github/**'
         - 'examples/**'
         - 'hamilton/**'

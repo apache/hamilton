@@ -23,8 +23,12 @@
 For optional agent assistance, open the relevant skill from a trusted checkout and
 ask your agent to follow it from the repository root. No plugin install is required.
 
-- [author-hamilton](.github/skills/author-hamilton/SKILL.md) — plan or implement a repository change.
-- [review-hamilton](.github/skills/review-hamilton/SKILL.md) — rank open PRs, inspect CI safety, review a PR or learn from resolved feedback.
+- [author-hamilton](.agents/skills/author-hamilton/SKILL.md) — plan or implement a repository change.
+- [review-hamilton](.agents/skills/review-hamilton/SKILL.md) — rank open PRs, inspect CI safety, review a PR or learn from resolved feedback.
+
+Codex and Copilot discover the skills in `.agents/skills/`. Claude Code exposes
+`/author-hamilton` and `/review-hamilton` through Markdown links in `.claude/skills/`.
+Edit the shared instructions in `.agents/skills/`. No symlinks are required.
 
 For example, ask “Use review-hamilton for CI safety only on PR 1751.”
 Run `python -m pytest dev_tools/skills` for the helper and evaluation tests.
