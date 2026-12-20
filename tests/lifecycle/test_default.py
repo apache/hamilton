@@ -82,9 +82,7 @@ def _dynamic_module():
     def total(doubled: Collect[int]) -> int:
         return sum(doubled)
 
-    return ad_hoc_utils.create_temporary_module(
-        items, doubled, total, module_name=f"println_dynamic_{id(items)}"
-    )
+    return ad_hoc_utils.create_temporary_module(items, doubled, total)
 
 
 def _static_module():
@@ -94,7 +92,7 @@ def _static_module():
     def b(a: int) -> int:
         return a * 2
 
-    return ad_hoc_utils.create_temporary_module(a, b, module_name=f"println_static_{id(a)}")
+    return ad_hoc_utils.create_temporary_module(a, b)
 
 
 def _call(adapter, name, task_id, phase):
