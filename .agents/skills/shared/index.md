@@ -19,11 +19,19 @@ directory outside the checkout (for example, with `mktemp -d`), one directory
 per attempt. Mark unfinished reports incomplete. On interruption or failure
 retain evidence and release only owned resources via the workspace manager.
 
+## Reusable scripts
+
+- Use [collect.py](../../../dev_tools/skills/collect.py) from the trusted root
+  with Python 3.11+ and authenticated GitHub CLI. Run
+  `python -I dev_tools/skills/collect.py queue` for backlog or overlap.
+  For one PR follow the [collection and safety checks](../review-hamilton/safety.md).
+  Retry missing data after restoring access.
+- When evaluating skill changes, use [check_trace.py](../../../dev_tools/skills/evaluation/check_trace.py)
+  to compare an independently recorded run with the expected actions and reply.
+  See the [replay guide](../../../dev_tools/skills/evaluation/README.md).
+
 ## Choose the applicable references
 
-- For overlap or backlog run `python -I dev_tools/skills/collect.py queue`
-  from the trusted root with Python 3.11+ and authenticated GitHub CLI.
-  Missing data calls for a retry after restoring access.
 - For planning, self-review and full review use [contracts](contracts.md).
   For CI only or triage stay on the selected review route.
 - With a roadmap, read only the supplied local regular file, public HTTPS

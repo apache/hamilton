@@ -11,9 +11,9 @@ Check warning category, timing and errors as well as successful output.
 - For documentation check the promise against the implementation, public
   docstrings, examples and links. Follow code routes only for affected behavior.
 - For Python APIs and cross-module changes use [static tracing](tools.md).
-  Compare defaults with explicit values including False, None and empty values.
-  In #1723 a removed Pandas option passed explicitly as False still needs a
-  diagnostic. Exercise old callers alongside the new case.
+  Compare omission with explicit values including `False`, `None` and empty
+  values. Check that passing a retired option still triggers the expected
+  warning or error even when its value is falsy. Exercise old and new callers.
 - For graph, validation or execution changes follow [runtime paths](runtime.md).
 - For stored data, IO or plugins trace a round trip through old readers and new
   writers, including recovery from partial writes. Check key names, identity,
