@@ -220,6 +220,13 @@ def test_priorities(monkeypatch):
     assert "direction:ASC},first:20,after:$cursor)" in calls[0][2]
 
 
+@pytest.mark.parametrize("root", [".agents", ".claude"])
+def test_skill_changes_keep_risk_classification(monkeypatch, root):
+    files = [{"changeType": "MODIFIED", "path": f"{root}/skills/review-hamilton/SKILL.md"}]
+    replay(monkeypatch, page([row(1, files={"nodes": files})], 1))
+    assert collect.queue()[0]["risk"] == "broad/core/build"
+
+
 def test_bad_pages(monkeypatch):
     missing = page([], 1, True)
     missing["data"]["repository"]["pullRequests"]["pageInfo"]["endCursor"] = None

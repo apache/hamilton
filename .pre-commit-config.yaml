@@ -111,6 +111,7 @@ repos:
         files: \.md$
         exclude: |
           (?x)
+          ^\.(agents|claude)/skills/.*\.md$|
           ^\.github/.*\.md$|
           ^\.claude-plugin/.*SKILL\.md$|
           ^docs/|
@@ -127,6 +128,7 @@ repos:
         name: Add short license for agentic Markdown files
         files: |
           (?x)
+          ^\.(agents|claude)/skills/.*\.md$|
           ^\.github/.*\.md$|
           ^\.claude-plugin/.*SKILL\.md$
         exclude: |
