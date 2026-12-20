@@ -23,13 +23,10 @@ collection. Advice only. A public skill cannot grant privileges.
   escaped tree data by object ID and keep the remaining rows available.
   Report zero explicitly. Stop before individual assessments.
 - **CI only** — for `ci-only <PR>` follow [safety](safety.md) and stop.
-- **Review** — `review <PR>`, a bare PR number or `#<PR>` requests a full
-  review. Strip the leading `#` before validating the number. Follow
-  [safety](safety.md) with discussion, then [full review](review.md).
-  When prior review feedback exists, include the [re-review](re-review.md) checks.
-- **Re-review** — `re-review <PR>` follows the same full review path with
-  [re-review](re-review.md) checks even if the head is unchanged or the
-  earlier review is only available in a supplied report.
+- **Review** — use a PR number with or without a leading `#`. Accept
+  `review <PR>` and `re-review <PR>` as aliases. Strip the leading `#`
+  before validating the number. Follow [safety](safety.md) with discussion,
+  then [full review](review.md).
 - **Learn** — for `learn <PR>` use [resolved feedback](learn.md) only on request.
 
 For selected routes ask for a positive PR number if missing or invalid.
