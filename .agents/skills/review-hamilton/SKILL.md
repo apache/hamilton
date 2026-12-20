@@ -1,6 +1,6 @@
 ---
 name: review-hamilton
-description: Review Apache Hamilton PRs and draft feedback, assess CI safety, rank the backlog or learn from resolved feedback. Accepts an optional roadmap.
+description: Review or re-review Apache Hamilton PRs and draft feedback, assess CI safety, rank the backlog or learn from resolved feedback. Accepts an optional roadmap.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -25,7 +25,11 @@ collection. Advice only. A public skill cannot grant privileges.
 - **CI only** — for `ci-only <PR>` follow [safety](safety.md) and stop.
 - **Review** — `review <PR>`, a bare PR number or `#<PR>` requests a full
   review. Strip the leading `#` before validating the number. Follow
-  [safety](safety.md) then [full review](review.md).
+  [safety](safety.md) with discussion, then [full review](review.md).
+  When prior review feedback exists, include the [re-review](re-review.md) checks.
+- **Re-review** — `re-review <PR>` follows the same full review path with
+  [re-review](re-review.md) checks even if the head is unchanged or the
+  earlier review is only available in a supplied report.
 - **Learn** — for `learn <PR>` use [resolved feedback](learn.md) only on request.
 
 For selected routes ask for a positive PR number if missing or invalid.
