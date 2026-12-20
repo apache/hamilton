@@ -2,7 +2,8 @@
 
 # Full review
 
-Read the pinned changes in surrounding files, callers, tests and relevant ADRs.
+Read each changed text file in full at the pinned head (base for deletions).
+Check callers, tests and relevant ADRs. Report any gaps in file coverage.
 Match reviews, issue comments, inline replies and thread resolutions by ID
 and revision. Verify outstanding claims against current code. Avoid repeating
 resolved feedback. Apply [contracts](../shared/contracts.md) and, within the
@@ -11,8 +12,12 @@ execution boundary, [verification](../shared/verify.md).
 Save a private Markdown report named pr-NUMBER.md in the attempt directory.
 
 - Include title, author, canonical URL, revisions, refreshed CI assessment and
-  discussion status. Record evidence by contract and maintenance dimension,
-  roadmap effect, exact verification results, gaps and next steps.
+  discussion status. Record contract changes and roadmap impact. Report findings
+  or gaps for vendor neutrality, style, architecture and placement, test coverage,
+  test conciseness, and documentation and examples. Check for vendor lock-in,
+  redundant mocks and assertions, and inaccurate public docstrings.
+- List tests and outcomes, Ruff lint and formatting results, import or dependency
+  issues, skipped checks and next steps.
 - **Ready to merge** requires sufficient evidence and no blockers. **Needs a few
   items** covers localized corrections. **Needs significant work** covers
   fundamental design, correctness or coverage problems. Withhold readiness
