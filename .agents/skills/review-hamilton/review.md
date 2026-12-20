@@ -22,6 +22,14 @@ Save a private Markdown report named pr-NUMBER.md in the attempt directory.
 Return the verdict, separate CI decision, up to three most consequential
 findings and a link to the saved report. Flag any failure to save.
 
+When actionable feedback suggests a reusable check missing from the skills,
+end the private summary with one sentence naming the candidate lesson and
+asking whether to run `learn <PR>` for this PR. If the feedback is still open,
+offer to evaluate it once resolved. Skip one-off or already covered points.
+Keep the offer out of GitHub drafts. Run [Learn](learn.md) only on request.
+Accepting the offer authorizes evaluation only. Any edit still requires
+maintainer approval of the exact diff.
+
 ## GitHub review drafts
 
 Keep drafts in the private report. Begin the summary with these lines.
