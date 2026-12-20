@@ -17,6 +17,7 @@
 
 import inspect
 import pathlib
+from unittest import mock
 
 import pytest
 
@@ -190,6 +191,24 @@ def test_evict_from_driver(
     assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == dict(A=[node_a_hash])
 
 
+def test_node_source_is_hashed_once_across_executions(
+    hook: h_diskcache.DiskCacheAdapter, node_a: node.Node
+):
+    """The adapter reuses the source hash of a node function instead of re-hashing it on
+    every execution."""
+    hook.cache_vars = [node_a.name]
+    with mock.patch.object(
+        graph_types, "hash_source_code", wraps=graph_types.hash_source_code
+    ) as hash_source_code:
+        for _ in range(3):
+            hook.run_to_execute_node(
+                node_name=node_a.name,
+                node_kwargs=dict(external_input=7),
+                node_callable=node_a.callable,
+            )
+    assert hash_source_code.call_count == 1
+
+
 def test_evict_all_except_keeps_results_of_node_run_with_several_inputs(
     hook: h_diskcache.DiskCacheAdapter,
     node_a: node.Node,
@@ -234,3 +253,21 @@ def test_evict_all_except_on_fresh_cache(hook: h_diskcache.DiskCacheAdapter, nod
 
     assert eviction_counter == 0
     assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == dict()
+
+
+def test_eviction_keeps_running_version_after_source_edit(hook: h_diskcache.DiskCacheAdapter):
+    """Editing a file without reloading it should not evict the running function's results."""
+    module = ad_hoc_utils.create_module("def a(x: int) -> int:\n    return x + 1\n")
+    dr = driver.Builder().with_modules(module).with_adapters(hook).build()
+    assert dr.execute(["a"], inputs={"x": 1}) == {"a": 2}
+    running_hash = hook.used_nodes_hash["a"]
+
+    pathlib.Path(module.__file__).write_text("def a(x: int) -> int:\n    return x + 100\n")
+    assert dr.execute(["a"], inputs={"x": 1}) == {"a": 2}
+    assert dr.execute(["a"], inputs={"x": 2}) == {"a": 3}
+
+    h_diskcache.evict_all_except_driver(dr)
+
+    assert hook.cache.get((running_hash, 1)) == 2
+    assert hook.cache.get((running_hash, 2)) == 3
+    assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == {"a": [running_hash]}
