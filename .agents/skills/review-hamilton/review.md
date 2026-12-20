@@ -4,10 +4,15 @@
 
 Read each changed text file in full at the pinned head (base for deletions).
 Check callers, tests and relevant ADRs. Report any gaps in file coverage.
+Apply [contracts](../shared/contracts.md) and, within the execution boundary,
+[verification](../shared/verify.md).
+
 Match reviews, issue comments, inline replies and thread resolutions by ID
-and revision. Verify outstanding claims against current code. Avoid repeating
-resolved feedback. Apply [contracts](../shared/contracts.md) and, within the
-execution boundary, [verification](../shared/verify.md).
+and revision. Automatically include the [re-review checks](re-review.md) if
+any contain substantive review feedback or a supplied prior review matches
+this repository and PR. Include resolved threads and unchanged heads. Ignore
+routine status notices. If discussion is incomplete, report the gap and
+continue with the available evidence. Never ask the user to select a mode.
 
 Save a private Markdown report named pr-NUMBER.md in the attempt directory.
 

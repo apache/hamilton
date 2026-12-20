@@ -30,9 +30,9 @@ Codex and Copilot discover the skills in `.agents/skills/`. Claude Code exposes
 `/author-hamilton` and `/review-hamilton` through Markdown links in `.claude/skills/`.
 Edit the shared instructions in `.agents/skills/`. No symlinks are required.
 
-Use `review-hamilton 1751` for a full review or `review-hamilton re-review 1751`
-to check a revision against earlier feedback. For CI safety alone, use
-`review-hamilton ci-only 1751`.
+Use `review-hamilton 1751` for both initial and follow-up reviews. The skill
+automatically checks earlier feedback against the current code. For CI safety
+alone, use `review-hamilton ci-only 1751`.
 Run `python -m pytest dev_tools/skills` for the helper and evaluation tests.
 See [blind replay instructions](dev_tools/skills/evaluation/README.md) when changing guidance.
 
