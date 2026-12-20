@@ -16,6 +16,7 @@
 # under the License.
 
 
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
@@ -623,6 +624,27 @@ def test_input_type_error_shows_consumer_annotations(dynamic, any_first):
 
     assert dr.execute(["total"], inputs={"shared": Record()}) == {"total": 3}
     assert sorted(calls) == ["needs_record", "works_with_anything"]
+
+
+@pytest.mark.parametrize("consumers", [("first",), ("first", "second"), ("unrestricted", "first")])
+def test_validate_execution_preserves_one_shot_iterable(consumers):
+    def first(stream: Iterable[int]) -> int:
+        return 1
+
+    def second(stream: Iterable[int]) -> int:
+        return 2
+
+    def unrestricted(stream: Any) -> int:
+        return 3
+
+    functions = {"first": first, "second": second, "unrestricted": unrestricted}
+    modules = [ad_hoc_utils.create_temporary_module(functions[name]) for name in consumers]
+    dr = Builder().with_modules(*modules).build()
+    stream = iter([1, 2, 3])
+
+    dr.validate_execution(list(consumers), inputs={"stream": stream})
+
+    assert list(stream) == [1, 2, 3]
 
 
 @pytest.mark.parametrize("dynamic", [False, True])

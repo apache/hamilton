@@ -302,6 +302,11 @@ def test_check_input_type_match(node_type, input_value):
     assert actual is True
 
 
+def test_check_input_type_iterable_rejects_incompatible_repeatable_values():
+    assert not htypes.check_input_type(typing.Iterable[int], ["text"])
+    assert not htypes.check_input_type(typing.Iterable[int], 1)
+
+
 def test_check_input_types_subscripted_generics_dict_str_Any():
     """Tests check_input_type of SimplePythonDataFrameGraphAdapter"""
     actual = htypes.check_input_type(dict[str, typing.Any], {})
