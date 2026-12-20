@@ -932,7 +932,8 @@ If retrieval misses, return <code class="docutils literal notranslate"><span cla
 <dd><p>Load in-memory results from another ResultStore instance.</p>
 <p>Since result stores do not store an index of their keys, you must provide a
 <code class="docutils literal notranslate"><span class="pre">MetadataStore</span></code> instance or a list of <code class="docutils literal notranslate"><span class="pre">data_version</span></code> for which results
-should be loaded in memory.</p>
+should be loaded in memory. Missing results are skipped; stored <code class="docutils literal notranslate"><span class="pre">None</span></code>
+values are preserved.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">

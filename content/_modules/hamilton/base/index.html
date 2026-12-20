@@ -890,7 +890,9 @@ s=d.getElementsByTagName('script')[0];
 <span class="k">class</span><span class="w"> </span><span class="nc">NumpyMatrixResult</span><span class="p">(</span><span class="n">ResultMixin</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Mixin for building a Numpy Matrix from the result of walking the graph.</span>
 
-<span class="sd">    All inputs to the build_result function are expected to be numpy arrays.</span>
+<span class="sd">    Outputs may be one-dimensional sequences, Python integers or floats, or NumPy numeric</span>
+<span class="sd">    or boolean scalars. Scalars are repeated to match the length of the sequences.</span>
+<span class="sd">    When every output is a scalar, the result has one row.</span>
 
 <span class="sd">    .. code-block:: python</span>
 
@@ -901,22 +903,25 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">        numpy_matrix = dr.execute([...], inputs=...)</span>
 <span class="sd">    """</span>
 
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_scalar</span><span class="p">(</span><span class="n">val</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Whether val is a single python or numpy number, to be repeated for every row."""</span>
+        <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">val</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">))</span>
+
 <div class="viewcode-block" id="NumpyMatrixResult.build_result">
 <a class="viewcode-back" href="../../../reference/result-builders/Numpy/#hamilton.base.NumpyMatrixResult.build_result">[docs]</a>
     <span class="nd">@staticmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">build_result</span><span class="p">(</span><span class="o">**</span><span class="n">outputs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">matrix</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Builds a numpy matrix from the passed in, inputs.</span>
+<span class="w">        </span><span class="sd">"""Builds a NumPy matrix with one column per output, in the order provided.</span>
 
-<span class="sd">        Note: this does not check that the inputs are all numpy arrays/array like things.</span>
-
-<span class="sd">        :param outputs: function_name -&gt; np.array.</span>
-<span class="sd">        :return: numpy matrix</span>
+<span class="sd">        :param outputs: Output names mapped to sequences or supported scalars.</span>
+<span class="sd">        :return: NumPy matrix.</span>
 <span class="sd">        """</span>
         <span class="c1"># TODO check inputs are all numpy arrays/array like things -- else error</span>
         <span class="n">num_rows</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>
         <span class="n">columns_with_lengths</span> <span class="o">=</span> <span class="n">collections</span><span class="o">.</span><span class="n">OrderedDict</span><span class="p">()</span>
         <span class="k">for</span> <span class="n">col</span><span class="p">,</span> <span class="n">val</span> <span class="ow">in</span> <span class="n">outputs</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>  <span class="c1"># assumption is fixed order</span>
-            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">val</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)):</span>  <span class="c1"># TODO add more things here</span>
+            <span class="k">if</span> <span class="n">NumpyMatrixResult</span><span class="o">.</span><span class="n">_is_scalar</span><span class="p">(</span><span class="n">val</span><span class="p">):</span>
                 <span class="n">columns_with_lengths</span><span class="p">[(</span><span class="n">col</span><span class="p">,</span> <span class="mi">1</span><span class="p">)]</span> <span class="o">=</span> <span class="n">val</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">length</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">val</span><span class="p">)</span>
@@ -931,9 +936,11 @@ s=d.getElementsByTagName('script')[0];
                         <span class="sa">f</span><span class="s2">"Got </span><span class="si">{</span><span class="n">length</span><span class="si">}</span><span class="s2"> for </span><span class="si">{</span><span class="n">col</span><span class="si">}</span><span class="s2"> instead of </span><span class="si">{</span><span class="n">num_rows</span><span class="si">}</span><span class="s2">."</span>
                     <span class="p">)</span>
                 <span class="n">columns_with_lengths</span><span class="p">[(</span><span class="n">col</span><span class="p">,</span> <span class="n">num_rows</span><span class="p">)]</span> <span class="o">=</span> <span class="n">val</span>
+        <span class="k">if</span> <span class="n">num_rows</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+            <span class="n">num_rows</span> <span class="o">=</span> <span class="mi">1</span>  <span class="c1"># only scalars: a single row</span>
         <span class="n">list_of_columns</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="k">for</span> <span class="p">(</span><span class="n">col</span><span class="p">,</span> <span class="n">length</span><span class="p">),</span> <span class="n">val</span> <span class="ow">in</span> <span class="n">columns_with_lengths</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-            <span class="k">if</span> <span class="n">length</span> <span class="o">!=</span> <span class="n">num_rows</span> <span class="ow">and</span> <span class="n">length</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">NumpyMatrixResult</span><span class="o">.</span><span class="n">_is_scalar</span><span class="p">(</span><span class="n">val</span><span class="p">):</span>
                 <span class="n">list_of_columns</span><span class="o">.</span><span class="n">append</span><span class="p">([</span><span class="n">val</span><span class="p">]</span> <span class="o">*</span> <span class="n">num_rows</span><span class="p">)</span>  <span class="c1"># expand single values into a full row</span>
             <span class="k">elif</span> <span class="n">length</span> <span class="o">==</span> <span class="n">num_rows</span><span class="p">:</span>
                 <span class="n">list_of_columns</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">val</span><span class="p">))</span>

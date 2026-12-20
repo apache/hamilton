@@ -817,7 +817,8 @@ s=d.getElementsByTagName('script')[0];
 
 <span class="sd">        Since result stores do not store an index of their keys, you must provide a</span>
 <span class="sd">        ``MetadataStore`` instance or a list of ``data_version`` for which results</span>
-<span class="sd">        should be loaded in memory.</span>
+<span class="sd">        should be loaded in memory. Missing results are skipped; stored ``None``</span>
+<span class="sd">        values are preserved.</span>
 
 <span class="sd">        :param result_store: ``ResultStore`` instance to load results from.</span>
 <span class="sd">        :param metadata_store: ``MetadataStore`` instance from which all ``data_version`` are retrieved.</span>
@@ -860,10 +861,9 @@ s=d.getElementsByTagName('script')[0];
                     <span class="n">data_versions_to_retrieve</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">node_metadata</span><span class="p">[</span><span class="s2">"data_version"</span><span class="p">])</span>
 
         <span class="k">for</span> <span class="n">data_version</span> <span class="ow">in</span> <span class="n">data_versions_to_retrieve</span><span class="p">:</span>
-            <span class="c1"># TODO disambiguate "result is None" from the sentinel value when `data_version`</span>
-            <span class="c1"># is not found in `result_store`.</span>
             <span class="n">result</span> <span class="o">=</span> <span class="n">result_store</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">data_version</span><span class="p">)</span>
-            <span class="n">in_memory_result_store</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">data_version</span><span class="p">,</span> <span class="n">result</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">result</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">result_store</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">data_version</span><span class="p">):</span>
+                <span class="n">in_memory_result_store</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">data_version</span><span class="p">,</span> <span class="n">result</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">in_memory_result_store</span></div>
 </div>
