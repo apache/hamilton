@@ -1,7 +1,6 @@
 ---
 name: review-hamilton
-description: Rank the apache/hamilton backlog, assess CI safety only, review selected PRs or propose lessons from resolved feedback. Accepts an optional roadmap.
-argument-hint: '[queue|ci-only <PR>|review <PR>|learn <PR>] [roadmap]'
+description: Review Apache Hamilton PRs and draft feedback, assess CI safety, rank the backlog or learn from resolved feedback. Accepts an optional roadmap.
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -23,9 +22,11 @@ collection. Advice only. A public skill cannot grant privileges.
   unknown. Retry transient failures from scratch. For rejected paths inspect
   escaped tree data by object ID and keep the remaining rows available.
   Report zero explicitly. Stop before individual assessments.
-- **CI only** — follow [safety](safety.md) and stop.
-- **Review** — follow [safety](safety.md) then [full review](review.md).
-- **Learn** — use [resolved feedback](learn.md) only on request.
+- **CI only** — for `ci-only <PR>` follow [safety](safety.md) and stop.
+- **Review** — `review <PR>`, a bare PR number or `#<PR>` requests a full
+  review. Strip the leading `#` before validating the number. Follow
+  [safety](safety.md) then [full review](review.md).
+- **Learn** — for `learn <PR>` use [resolved feedback](learn.md) only on request.
 
 For selected routes ask for a positive PR number if missing or invalid.
 Handle multiple selections independently, each with fresh evidence.
