@@ -811,6 +811,7 @@ class PandasSqlWriter(DataSaver):
             schema=self.schema,
             operation="write",
         )
+        sql_metadata[utils.SQL_METADATA]["write_target_is_literal"] = True
         df_metadata = utils.get_dataframe_metadata(data)
         return {**sql_metadata, **df_metadata}
 

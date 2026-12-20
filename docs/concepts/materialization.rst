@@ -221,12 +221,10 @@ The ``sql_metadata`` entry holds the following keys:
        under ``table_name``. Since 1.1.0 a read that starts (after comments) with ``select`` or
        ``with`` in any case is also filed here; 1.0.0 recorded a lower-case ``select ...`` as a table
        name. Writes and the two-argument form of :func:`~hamilton.io.utils.get_sql_metadata` keep the
-       1.0.0 rule. Lineage consumers should use ``operation``: the string a write names is the table
-       written, whichever of the two keys holds it (``"USER_SELECTIONS"`` is filed under ``query``).
-       A written name that is not a plain identifier (``daily revenue``, ``SELECT results``) is
-       parsed with ``openlineage-sql``: a statement that names tables contributes the tables it
-       writes (or is left out, with a note, if it writes none), and a string naming no table is the
-       table name. Without ``openlineage-sql``, such a name is left out of lineage with a note.
+       1.0.0 rule. For a write, either key can hold the target (``"USER_SELECTIONS"`` is filed under
+       ``query``). When a write has no literal target marker, lineage parses strings that are not
+       plain identifiers to distinguish SQL statements from table names. Without the parser, those
+       strings are left out of lineage with a note.
    * - ``table_name``
      - The bare table name read or written, or ``None`` for a statement.
    * - ``schema``
@@ -237,6 +235,9 @@ The ``sql_metadata`` entry holds the following keys:
    * - ``operation``
      - ``"read"`` or ``"write"``; ``None`` when the helper was called in its original two-argument
        form and the direction is unknown. *New in 1.1.0.*
+   * - ``write_target_is_literal``
+     - ``True`` when the pandas or Polars writer identifies the target as a literal table name.
+       The target can be under either ``query`` or ``table_name`` and does not need SQL parsing.
    * - ``source``
      - The datasource, or ``None`` when it could not be identified. It holds ``dialect``, the SQLAlchemy
        backend name (``postgresql`` or ``sqlite``); ``host``; ``port``; ``database``, which is the
