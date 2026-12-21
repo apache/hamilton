@@ -607,15 +607,9 @@ def test_get_downstream_nodes():
     assert actual_nodes == expected_nodes
 
 
-def test_get_upstream_nodes_large_chain_no_recursion_error():
-    """Regression test: get_upstream_nodes with only final_node on a large chain DAG.
-
-    A recursive DFS would exceed Python's recursion limit (~1000) when traversing
-    a long dependency chain from a single final node. This test verifies that
-    the iterative DFS in directional_dfs_traverse handles large DAGs correctly.
-
-    Chain size is chosen to exceed recursion limit: 1200 nodes > 1000.
-    """
+@pytest.fixture(scope="module")
+def large_chain():
+    """Provide a module and its chain length, which exceeds Python's recursion limit."""
 
     def step(prev: float) -> float:
         """Single step in a linear chain."""
@@ -630,7 +624,14 @@ def test_get_upstream_nodes_large_chain_no_recursion_error():
             "prev": fm.source(prev) if i > 0 else fm.value(0.0),
         }
     decorated = fm.parameterize(**config)(step)
-    module = ad_hoc_utils.create_temporary_module(decorated, module_name="large_chain")
+    module = ad_hoc_utils.create_temporary_module(decorated)
+    yield module, chain_size
+    del sys.modules[module.__name__]
+
+
+def test_get_upstream_nodes_large_chain_no_recursion_error(large_chain):
+    """Traverse the entire chain starting from the final node."""
+    module, chain_size = large_chain
 
     fg = graph.FunctionGraph.from_modules(module, config={})
     final_node = f"node_{chain_size - 1}"
@@ -643,19 +644,13 @@ def test_get_upstream_nodes_large_chain_no_recursion_error():
     assert all(fg.nodes[f"node_{i}"] in nodes for i in range(chain_size))
 
 
-def test_execute_and_nodes_between_large_chain_no_recursion_error(monkeypatch):
+def test_execute_and_nodes_between_large_chain_no_recursion_error(large_chain):
     """Regression test for https://github.com/apache/hamilton/issues/1760.
 
     Driver.execute (via execute_subdag) and nodes_between must not recurse once per
     dependency level, so a chain deeper than the recursion limit has to work.
     """
-    chain_size = sys.getrecursionlimit() + 200  # Exceeds recursion limit
-    module = ModuleType("large_exec_chain")
-    src = ["def node_0() -> float:\n    return 1.0\n"]
-    for i in range(1, chain_size):
-        src.append(f"def node_{i}(node_{i - 1}: float) -> float:\n    return node_{i - 1} + 1\n")
-    exec("\n".join(src), module.__dict__)
-    monkeypatch.setitem(sys.modules, module.__name__, module)
+    module, chain_size = large_chain
     last = f"node_{chain_size - 1}"
 
     dr = driver.Builder().with_modules(module).build()
