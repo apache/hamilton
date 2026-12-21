@@ -18,6 +18,7 @@
 import inspect
 import sys
 import typing
+from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Iterable
 from types import UnionType
 from typing import Any, Literal, Protocol, TypeVar, Union
@@ -404,8 +405,32 @@ def check_input_type(node_type: type, input_value: Any) -> bool:
         typing_inspect.is_generic_type(node_type)
         and typing_inspect.get_origin(node_type)
         in (set, typing_inspect.get_origin(typing.Iterable))
-        and isinstance(input_value, (set, typing_inspect.get_origin(typing.Iterable)))
+        and isinstance(input_value, typing_inspect.get_origin(node_type))
     ):
+        # Arbitrary iterables may wrap a one-shot stream. Only sample known
+        # repeatable concrete containers and views.
+        if type(input_value) not in (
+            list,
+            tuple,
+            set,
+            frozenset,
+            range,
+            dict,
+            str,
+            bytes,
+            bytearray,
+            deque,
+            OrderedDict,
+            defaultdict,
+            Counter,
+            type({}.keys()),
+            type({}.values()),
+            type({}.items()),
+            type(OrderedDict().keys()),
+            type(OrderedDict().values()),
+            type(OrderedDict().items()),
+        ):
+            return True
         if typing_inspect.get_args(node_type):
             # check first value in sequence -- if the type is specified.
             for i in input_value:  # this handles empty input case, e.g. [] or (), set()
