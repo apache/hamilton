@@ -19,6 +19,7 @@ import inspect
 import json
 import pathlib
 
+import pytest
 from typer.testing import CliRunner
 
 from hamilton.cli.__main__ import cli
@@ -80,3 +81,24 @@ def test_cli_version():
     assert result.exit_code == 0
     message = json.loads(result.stdout)
     assert message["success"] is True
+
+
+@pytest.mark.parametrize("alias", ["direct", "parent", "symlink"])
+def test_cli_create_tests_rejects_source_as_output(tmp_path, caplog, alias):
+    module_path = tmp_path / "business_logic.py"
+    source = b"def total(spend):\n    return sum(spend)\n"
+    module_path.write_bytes(source)
+    output_path = module_path
+    if alias == "parent":
+        subdir = tmp_path / "subdir"
+        subdir.mkdir()
+        output_path = subdir / ".." / module_path.name
+    elif alias == "symlink":
+        output_path = tmp_path / "tests.py"
+        output_path.symlink_to(module_path)
+
+    result = runner.invoke(cli, ["create-tests", str(module_path), "--output", str(output_path)])
+
+    assert result.exit_code == 1
+    assert "The output path must not refer to the source module." in caplog.text
+    assert module_path.read_bytes() == source
