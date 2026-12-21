@@ -627,7 +627,15 @@ def test_input_type_error_shows_consumer_annotations(dynamic, any_first):
 
 
 @pytest.mark.parametrize("consumers", [("first",), ("first", "second"), ("unrestricted", "first")])
-def test_validate_execution_preserves_one_shot_iterable(consumers):
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_validate_execution_preserves_one_shot_iterable(consumers, wrapped):
+    class Stream:
+        def __init__(self):
+            self.data = iter([1, 2, 3])
+
+        def __iter__(self):
+            return self.data
+
     def first(stream: Iterable[int]) -> int:
         return 1
 
@@ -640,7 +648,7 @@ def test_validate_execution_preserves_one_shot_iterable(consumers):
     functions = {"first": first, "second": second, "unrestricted": unrestricted}
     modules = [ad_hoc_utils.create_temporary_module(functions[name]) for name in consumers]
     dr = Builder().with_modules(*modules).build()
-    stream = iter([1, 2, 3])
+    stream = Stream() if wrapped else iter([1, 2, 3])
 
     dr.validate_execution(list(consumers), inputs={"stream": stream})
 

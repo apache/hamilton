@@ -307,6 +307,12 @@ def test_check_input_type_iterable_rejects_incompatible_repeatable_values():
     assert not htypes.check_input_type(typing.Iterable[int], 1)
 
 
+def test_check_input_type_set_rejects_iterator_without_consuming_it():
+    stream = iter(["bad"])
+    assert not htypes.check_input_type(set[int], stream)
+    assert list(stream) == ["bad"]
+
+
 def test_check_input_types_subscripted_generics_dict_str_Any():
     """Tests check_input_type of SimplePythonDataFrameGraphAdapter"""
     actual = htypes.check_input_type(dict[str, typing.Any], {})

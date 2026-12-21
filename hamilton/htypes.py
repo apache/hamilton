@@ -18,7 +18,7 @@
 import inspect
 import sys
 import typing
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from types import UnionType
 from typing import Any, Literal, Protocol, TypeVar, Union
 
@@ -401,10 +401,21 @@ def check_input_type(node_type: type, input_value: Any) -> bool:
         typing_inspect.is_generic_type(node_type)
         and typing_inspect.get_origin(node_type)
         in (set, typing_inspect.get_origin(typing.Iterable))
-        and isinstance(input_value, (set, typing_inspect.get_origin(typing.Iterable)))
+        and isinstance(input_value, typing_inspect.get_origin(node_type))
     ):
-        # Sampling an iterator would consume an input item before execution.
-        if isinstance(input_value, Iterator):
+        # Arbitrary iterables may wrap a one-shot stream. Only sample known
+        # repeatable built-in containers.
+        if type(input_value) not in (
+            list,
+            tuple,
+            set,
+            frozenset,
+            range,
+            dict,
+            str,
+            bytes,
+            bytearray,
+        ):
             return True
         if typing_inspect.get_args(node_type):
             # check first value in sequence -- if the type is specified.
