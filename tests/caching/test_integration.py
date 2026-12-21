@@ -37,7 +37,11 @@ from hamilton.function_modifiers import cache as cache_decorator
 # are pytest fixtures automatically provided to tests
 from .metadata_store.test_base import metadata_store  # noqa: F401
 from .result_store.test_base import result_store  # noqa: F401
-from tests.resources.dynamic_parallelism import parallel_linear_basic, parallelism_with_caching
+from tests.resources.dynamic_parallelism import (
+    parallel_linear_basic,
+    parallel_list,
+    parallelism_with_caching,
+)
 
 
 def test_restored_result_store_recomputes_missing_results(tmp_path):
@@ -700,6 +704,25 @@ def test_parallel_synchronous_step_by_step(executor, metadata_store, result_stor
             "final",
         ],
     )
+
+
+def test_parallelizable_list_with_cache(tmp_path):
+    assert parallel_list.words()[0] == "hello"
+    dr = (
+        driver.Builder()
+        .with_modules(parallel_list)
+        .with_cache(path=tmp_path)
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_remote_executor(SynchronousLocalTaskExecutor())
+        .build()
+    )
+
+    for expected in (["words", "uppercase", "uppercase", "greeting"], ["words"]):
+        assert dr.execute(["greeting"]) == {"greeting": "HELLO WORLD"}
+        events = dr.cache.logs()[dr.cache.last_run_id]
+        assert [
+            e.node_name for e in events if e.event_type == CachingEventType.EXECUTE_NODE
+        ] == expected
 
 
 @pytest.mark.parametrize(

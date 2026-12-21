@@ -331,6 +331,13 @@ class Parallelizable(Iterable[ParallelizableElement], Protocol[ParallelizableEle
     pass
 
 
+# Direct callers can index the list, while Hamilton still sees the expansion marker.
+if typing.TYPE_CHECKING:
+    ParallelizableList = list
+else:
+    ParallelizableList = Parallelizable
+
+
 def is_parallelizable_type(type_: type) -> bool:
     return _get_origin(type_) == Parallelizable
 
