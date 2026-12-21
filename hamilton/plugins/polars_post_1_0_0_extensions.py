@@ -917,17 +917,12 @@ class PolarsDatabaseWriter(DataSaver):
             if self.engine == "adbc" and isinstance(self.connection, str)
             else None
         )
-        return {
-            **utils.get_file_and_dataframe_metadata(self.table_name, data),
-            **_sql_metadata(
-                table,
-                rows,
-                self.connection,
-                unidentified_because,
-                schema=schema,
-                operation="write",
-            ),
-        }
+        metadata = _sql_metadata(
+            table, rows, self.connection, unidentified_because, schema=schema, operation="write"
+        )
+        # Keep the historical query/table_name filing and mark the target as a literal name.
+        metadata[utils.SQL_METADATA]["write_target_is_literal"] = True
+        return {**utils.get_file_and_dataframe_metadata(self.table_name, data), **metadata}
 
     @classmethod
     def name(cls) -> str:

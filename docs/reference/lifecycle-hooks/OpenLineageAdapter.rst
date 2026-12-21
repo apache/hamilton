@@ -5,10 +5,10 @@ plugins.h_openlineage.OpenLineageAdapter
 Install with ``pip install "apache-hamilton[openlineage]"``. The extra brings ``openlineage-python``
 (the client) and ``openlineage-sql`` (the parser used to find the tables a query reads).
 ``openlineage-sql`` publishes no Windows wheel, so on Windows it is built from source during the
-install, which needs a `Rust toolchain <https://rustup.rs/>`_. Without the parser, SQL queries, and
-table names that are not plain identifiers, are reported without table datasets. The parser is used only with
-``sql_dataset_identity="datasource"``; the default identity needs neither it nor anything else
-beyond the client.
+install, which needs a `Rust toolchain <https://rustup.rs/>`_. In
+``sql_dataset_identity="datasource"`` mode, the parser resolves SQL statements and ambiguous table
+names. The pandas and Polars writers identify their literal table names without a parser. The
+default identity needs only the client.
 
 .. autoclass:: hamilton.plugins.h_openlineage.OpenLineageAdapter
    :special-members: __init__
@@ -78,10 +78,12 @@ query. A read by another name that is not a plain identifier (``daily revenue``)
 that table when no SQL statement starts at it; one starting with ``table`` is left out, since
 Postgres' ``TABLE t`` is a statement ``openlineage-sql`` does not know.
 
-A write is handled alike, for the pandas and Polars writers: a table name that is not a plain identifier is
-parsed, and is the table written unless it parses as a statement that names tables, such as a table literally
-called ``INSERT INTO orders SELECT * FROM customers``. The tables that statement writes are emitted instead, or
-none when it only reads. Give such tables plain names.
+The pandas and Polars writers record the destination as a literal table name, even for a name like
+``INSERT INTO orders SELECT * FROM customers``. The write reports that table as an output, with no
+inputs or ``sql`` job facet. For metadata without the literal target marker, a write string that
+is not a plain identifier still goes through the SQL parser. A statement that writes tables
+contributes those outputs and a ``sql`` job facet. A statement that only reads tables is omitted
+with a diagnostic. A string that parses without naming any tables is used as the table name.
 
 Whatever cannot be fully identified is left out and logged as a warning from the
 ``hamilton.plugins.h_openlineage`` logger, never guessed. The following cases are left out:
@@ -90,7 +92,7 @@ Whatever cannot be fully identified is left out and logged as a warning from the
 - an unsupported dialect
 - a table whose schema cannot be determined
 - a statement ``openlineage-sql`` cannot parse
-- a missing ``openlineage-sql`` install
+- SQL or an ambiguous name that requires parsing when ``openlineage-sql`` is missing
 
 A failure inside the conversion is logged with its exception type and the run event is still
 emitted without datasets. The node itself has already succeeded and is never failed by lineage.
@@ -108,8 +110,8 @@ not connect to them, and nothing is rewritten automatically. Some datasets also 
 
 - loaders and savers whose metadata has no ``source`` (custom functions using the two-argument
   helper, in-memory databases)
-- any of the unidentifiable cases above, including every SQL query and every table name read or
-  written that is not a plain identifier wherever ``openlineage-sql`` is not installed
+- any of the unidentifiable cases above, including statements and ambiguous names that require
+  parsing wherever ``openlineage-sql`` is not installed
 
 To migrate:
 
