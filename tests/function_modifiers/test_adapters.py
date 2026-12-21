@@ -26,7 +26,20 @@ import pytest
 
 from hamilton import ad_hoc_utils, base, driver, graph, node
 from hamilton.function_modifiers import base as fm_base
-from hamilton.function_modifiers import extract_fields, save_to, source, value
+from hamilton.function_modifiers import (
+    cache,
+    check_output,
+    extract_fields,
+    parameterize,
+    pipe_output,
+    save_to,
+    schema,
+    source,
+    step,
+    tag,
+    tag_outputs,
+    value,
+)
 from hamilton.function_modifiers.adapters import (
     InvalidDecoratorException,
     LoadFromDecorator,
@@ -38,6 +51,7 @@ from hamilton.function_modifiers.adapters import (
     resolve_kwargs,
 )
 from hamilton.function_modifiers.base import DefaultNodeCreator
+from hamilton.function_modifiers.metadata import RAY_REMOTE_TAG_NAMESPACE, ray_remote_options
 from hamilton.htypes import custom_subclass_check
 from hamilton.io.data_adapters import DataLoader, DataSaver
 from hamilton.io.default_data_loaders import JSONDataSaver
@@ -878,3 +892,285 @@ def test_datasaver():
         "hamilton.data_saver.sink": "correct_ds_function",
         "module": "tests.function_modifiers.test_adapters",
     }
+
+
+def _identity_dict(d: dict) -> dict:
+    return d
+
+
+def test_save_to_preserves_tag_regardless_of_order():
+    @save_to.json(path="out.json")
+    @tag(hello="world")
+    def save_above_tag(data: dict) -> dict:
+        return data
+
+    @tag(hello="world")
+    @save_to.json(path="out.json")
+    def tag_above_save(data: dict) -> dict:
+        return data
+
+    @tag(hello="world")
+    @save_to.json(path="out.json", output_name_="custom_save")
+    def tag_above_named_save(data: dict) -> dict:
+        return data
+
+    for fn, saver_name in [
+        (save_above_tag, "save.save_above_tag"),
+        (tag_above_save, "save.tag_above_save"),
+        (tag_above_named_save, "custom_save"),
+    ]:
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags["hello"] == "world"
+        assert "hello" not in dr.graph.nodes[saver_name].tags
+        assert dr.graph.nodes[saver_name].tags["hamilton.data_saver"] is True
+        tagged_vars = [v.name for v in dr.list_available_variables(tag_filter={"hello": "world"})]
+        assert tagged_vars == [fn.__name__]
+
+
+def test_save_to_explicit_and_all_tag_targets():
+    @tag(hello="world", target_=...)
+    @save_to.json(path="out.json")
+    def tag_all(data: dict) -> dict:
+        return data
+
+    @tag(hello="world", target_="save.tag_saver_only")
+    @save_to.json(path="out.json")
+    def tag_saver_only(data: dict) -> dict:
+        return data
+
+    @tag_outputs(**{"tag_outputs_fn": {"a": "1"}, "save.tag_outputs_fn": {"b": "2"}})
+    @save_to.json(path="out.json")
+    def tag_outputs_fn(data: dict) -> dict:
+        return data
+
+    dr_all = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(tag_all)).build()
+    assert dr_all.graph.nodes["tag_all"].tags["hello"] == "world"
+    assert dr_all.graph.nodes["save.tag_all"].tags["hello"] == "world"
+
+    dr_saver = (
+        driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(tag_saver_only)).build()
+    )
+    assert "hello" not in dr_saver.graph.nodes["tag_saver_only"].tags
+    assert dr_saver.graph.nodes["save.tag_saver_only"].tags["hello"] == "world"
+
+    dr_to = (
+        driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(tag_outputs_fn)).build()
+    )
+    assert dr_to.graph.nodes["tag_outputs_fn"].tags["a"] == "1"
+    assert dr_to.graph.nodes["save.tag_outputs_fn"].tags["b"] == "2"
+
+
+def test_load_from_and_save_to_with_tag_order_independent():
+    @load_from.json(path="in.json")
+    @tag(hello="world")
+    def load_above_tag(data: dict) -> dict:
+        return data
+
+    @tag(hello="world")
+    @load_from.json(path="in.json")
+    def tag_above_load(data: dict) -> dict:
+        return data
+
+    @load_from.json(path="in.json")
+    @save_to.json(path="out.json")
+    @tag(hello="world")
+    def load_save_tag(data: dict) -> dict:
+        return data
+
+    @tag(hello="world")
+    @save_to.json(path="out.json")
+    @load_from.json(path="in.json")
+    def tag_save_load(data: dict) -> dict:
+        return data
+
+    for fn in (load_above_tag, tag_above_load, load_save_tag, tag_save_load):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags["hello"] == "world"
+        assert "hello" not in dr.graph.nodes[f"{fn.__name__}.load_data.data"].tags
+        assert "hello" not in dr.graph.nodes[f"{fn.__name__}.select_data.data"].tags
+        tagged_vars = [v.name for v in dr.list_available_variables(tag_filter={"hello": "world"})]
+        assert tagged_vars == [fn.__name__]
+
+
+def test_save_to_with_cache_and_tag_order_independent():
+    @tag(hello="world")
+    @cache(behavior="recompute")
+    @save_to.json(path="out.json")
+    def tag_above_cache(data: dict) -> dict:
+        return data
+
+    @cache(behavior="recompute")
+    @tag(hello="world")
+    @save_to.json(path="out.json")
+    def cache_above_tag(data: dict) -> dict:
+        return data
+
+    @cache(behavior="recompute", target_=None)
+    @save_to.json(path="out.json")
+    def cache_target_none(data: dict) -> dict:
+        return data
+
+    for fn in (tag_above_cache, cache_above_tag):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags["hello"] == "world"
+        assert dr.graph.nodes[fn.__name__].tags[cache.BEHAVIOR_KEY] == "recompute"
+        assert dr.graph.nodes[f"save.{fn.__name__}"].tags[cache.BEHAVIOR_KEY] == "recompute"
+        assert "hello" not in dr.graph.nodes[f"save.{fn.__name__}"].tags
+
+    dr_none = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(cache_target_none))
+        .build()
+    )
+    assert dr_none.graph.nodes["cache_target_none"].tags[cache.BEHAVIOR_KEY] == "recompute"
+    assert cache.BEHAVIOR_KEY not in dr_none.graph.nodes["save.cache_target_none"].tags
+
+
+def test_save_to_with_schema_output_and_ray_remote_options():
+    @save_to.csv(path="out.csv")
+    @schema.output(("a", "int"))
+    def save_above_schema() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1]})
+
+    @schema.output(("a", "int"))
+    @save_to.csv(path="out.csv")
+    def schema_above_save() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1]})
+
+    for fn in (save_above_schema, schema_above_save):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags[schema.INTERNAL_SCHEMA_OUTPUT_KEY] == "a=int"
+        assert schema.INTERNAL_SCHEMA_OUTPUT_KEY not in dr.graph.nodes[f"save.{fn.__name__}"].tags
+
+    @save_to.json(path="out.json")
+    @ray_remote_options(num_gpus=1)
+    def save_above_ray(data: dict) -> dict:
+        return data
+
+    @ray_remote_options(num_gpus=1)
+    @save_to.json(path="out.json")
+    def ray_above_save(data: dict) -> dict:
+        return data
+
+    for fn in (save_above_ray, ray_above_save):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags[f"{RAY_REMOTE_TAG_NAMESPACE}.num_gpus"] == "1"
+        assert (
+            f"{RAY_REMOTE_TAG_NAMESPACE}.num_gpus" not in dr.graph.nodes[f"save.{fn.__name__}"].tags
+        )
+
+
+def test_save_to_with_other_node_transformers_order_independent():
+    @check_output(allow_none=False)
+    @save_to.csv(path="out.csv")
+    @tag(hello="world")
+    def check_above_save() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1]})
+
+    @save_to.csv(path="out.csv")
+    @check_output(allow_none=False)
+    @tag(hello="world")
+    def save_above_check() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1]})
+
+    for fn in (check_above_save, save_above_check):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert fn.__name__ in dr.graph.nodes[f"save.{fn.__name__}"].input_types
+        assert dr.graph.nodes[fn.__name__].tags["hello"] == "world"
+        assert "hello" not in dr.graph.nodes[f"save.{fn.__name__}"].tags
+
+    @save_to.json(path="a.json", output_name_="save_a", target_="a")
+    @extract_fields({"a": dict, "b": int})
+    @tag(hello="world")
+    def extract_with_targeted_save() -> dict:
+        return {"a": {}, "b": 1}
+
+    dr_ef_target = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(extract_with_targeted_save))
+        .build()
+    )
+    assert dr_ef_target.graph.nodes["a"].tags["hello"] == "world"
+    assert dr_ef_target.graph.nodes["b"].tags["hello"] == "world"
+    assert "hello" not in dr_ef_target.graph.nodes["save_a"].tags
+
+    @extract_fields({"a": int, "b": int})
+    @save_to.json(path="out.json", output_name_="save_fn")
+    @tag(hello="world")
+    def extract_above_save() -> dict:
+        return {"a": 1, "b": 2}
+
+    dr_ef_above = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(extract_above_save))
+        .build()
+    )
+    assert "extract_above_save" in dr_ef_above.graph.nodes["a"].input_types
+    assert "extract_above_save" in dr_ef_above.graph.nodes["b"].input_types
+    assert "hamilton.data_saver" not in dr_ef_above.graph.nodes["a"].tags
+    assert dr_ef_above.graph.nodes["a"].tags["hello"] == "world"
+    assert dr_ef_above.graph.nodes["b"].tags["hello"] == "world"
+
+    @save_to.json(path="p_a.json", target_="p_a")
+    @parameterize(p_a={"x": value({"k": 1})}, p_b={"x": value({"k": 2})})
+    @tag(hello="world")
+    def param_with_save(x: dict) -> dict:
+        return x
+
+    dr_param = (
+        driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(param_with_save)).build()
+    )
+    assert dr_param.graph.nodes["p_a"].tags["hello"] == "world"
+    assert dr_param.graph.nodes["p_b"].tags["hello"] == "world"
+    assert "hello" not in dr_param.graph.nodes["save.p_a"].tags
+
+    @pipe_output(step(_identity_dict))
+    @save_to.json(path="out.json")
+    @tag(hello="world")
+    def pipe_above_save(x: dict) -> dict:
+        return x
+
+    dr_pipe = (
+        driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(pipe_above_save)).build()
+    )
+    assert (
+        "pipe_above_save.with_identity_dict" in dr_pipe.graph.nodes["pipe_above_save"].input_types
+    )
+    assert "pipe_above_save" in dr_pipe.graph.nodes["save.pipe_above_save"].input_types
+    assert dr_pipe.graph.nodes["pipe_above_save"].tags["hello"] == "world"
+
+    @save_to.json(path="a.json", output_name_="save_1")
+    @save_to.json(path="b.json", output_name_="save_2")
+    @tag(hello="world")
+    def stacked_savers(x: dict) -> dict:
+        return x
+
+    dr_stacked = (
+        driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(stacked_savers)).build()
+    )
+    assert "stacked_savers" in dr_stacked.graph.nodes["save_1"].input_types
+    assert "stacked_savers" in dr_stacked.graph.nodes["save_2"].input_types
+    assert dr_stacked.graph.nodes["stacked_savers"].tags["hello"] == "world"
+
+
+def test_dataloader_and_datasaver_preserve_tags():
+    @save_to.json(path="out.json")
+    @dataloader()
+    @tag(hello="world")
+    def dl_with_save(x: int) -> tuple[dict, dict]:
+        return {"x": x}, {}
+
+    @datasaver()
+    @tag(hello="world")
+    def ds_with_tag(data: dict) -> dict:
+        return {"saved": True}
+
+    @datasaver()
+    @load_from.json(path="in.json")
+    @tag(hello="world")
+    def ds_with_load_and_tag(data: dict) -> dict:
+        return {"saved": True}
+
+    for fn in (dl_with_save, ds_with_tag, ds_with_load_and_tag):
+        dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(fn)).build()
+        assert dr.graph.nodes[fn.__name__].tags["hello"] == "world"
