@@ -302,9 +302,34 @@ def test_check_input_type_match(node_type, input_value):
     assert actual is True
 
 
-def test_check_input_type_iterable_rejects_incompatible_repeatable_values():
-    assert not htypes.check_input_type(typing.Iterable[int], ["text"])
-    assert not htypes.check_input_type(typing.Iterable[int], 1)
+@pytest.mark.parametrize(
+    "value",
+    [
+        ["text"],
+        collections.deque(["text"]),
+        {"text": 1}.keys(),
+        {"key": "text"}.values(),
+        {"key": "text"}.items(),
+        collections.OrderedDict([("text", 1)]).keys(),
+        collections.OrderedDict([("key", "text")]).values(),
+        collections.OrderedDict([("key", "text")]).items(),
+        collections.OrderedDict([("text", 1)]),
+        collections.defaultdict(int, {"text": 1}),
+        collections.Counter({"text": 1}),
+        1,
+    ],
+)
+def test_check_input_type_iterable_rejects_incompatible_repeatable_values(value):
+    assert not htypes.check_input_type(typing.Iterable[int], value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [collections.deque([1, 2]), {1: 2}.keys(), {"key": 1}.values()],
+)
+def test_check_input_type_iterable_accepts_compatible_repeatable_values(value):
+    assert htypes.check_input_type(typing.Iterable[int], value)
+    assert list(value)
 
 
 def test_check_input_type_set_rejects_iterator_without_consuming_it():

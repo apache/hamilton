@@ -18,6 +18,7 @@
 import inspect
 import sys
 import typing
+from collections import Counter, OrderedDict, defaultdict, deque
 from collections.abc import Iterable
 from types import UnionType
 from typing import Any, Literal, Protocol, TypeVar, Union
@@ -404,7 +405,7 @@ def check_input_type(node_type: type, input_value: Any) -> bool:
         and isinstance(input_value, typing_inspect.get_origin(node_type))
     ):
         # Arbitrary iterables may wrap a one-shot stream. Only sample known
-        # repeatable built-in containers.
+        # repeatable concrete containers and views.
         if type(input_value) not in (
             list,
             tuple,
@@ -415,6 +416,16 @@ def check_input_type(node_type: type, input_value: Any) -> bool:
             str,
             bytes,
             bytearray,
+            deque,
+            OrderedDict,
+            defaultdict,
+            Counter,
+            type({}.keys()),
+            type({}.values()),
+            type({}.items()),
+            type(OrderedDict().keys()),
+            type(OrderedDict().values()),
+            type(OrderedDict().items()),
         ):
             return True
         if typing_inspect.get_args(node_type):
