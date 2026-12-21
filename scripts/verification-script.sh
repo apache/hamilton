@@ -51,7 +51,7 @@ WORK_DIR="hamilton-rc${RC}-validation"
 RAT_VERSION="0.15"
 RAT_JAR="apache-rat-${RAT_VERSION}.jar"
 
-# Updated .rat-excludes content (from commit 518a516)
+# Keep in sync with root .rat-excludes
 RAT_EXCLUDES_CONTENT='# Requirements/data files (not source code)
 .*\.txt
 .*\.jsonl
@@ -71,6 +71,9 @@ SHORT_LICENSE\.md
 
 # Third-party vendored code with its own license (MIT)
 .*databackend\.py
+
+# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
+original_script\.py
 
 # PKG-INFO (generated metadata)
 PKG-INFO'
