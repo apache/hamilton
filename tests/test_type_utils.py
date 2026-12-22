@@ -35,6 +35,15 @@ class Y(X):
     pass
 
 
+class NotRuntimeCheckable(typing.Protocol):
+    def method(self) -> int: ...
+
+
+@typing.runtime_checkable
+class HasNonMethodMember(typing.Protocol):
+    attribute: int
+
+
 custom_type = typing.TypeVar("FOOBAR")
 
 
@@ -155,6 +164,9 @@ def test_validate_types_sad(type_):
         # Not safe so we return false
         (list[int], list, False),
         (frozenset[int], set[int], False),
+        # issubclass() raises a TypeError for these protocols
+        (X, NotRuntimeCheckable, False),
+        (X, HasNonMethodMember, False),
     ],
 )
 def test__safe_subclass(candidate, type_, expected):

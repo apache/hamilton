@@ -56,7 +56,11 @@ def _safe_subclass(candidate_type: type, base_type: type) -> bool:
     if len(_get_args(candidate_type)) > 0 or len(_get_args(base_type)) > 0:
         return False
     if inspect.isclass(candidate_type) and inspect.isclass(base_type):
-        return issubclass(candidate_type, base_type)
+        try:
+            return issubclass(candidate_type, base_type)
+        except TypeError:
+            # e.g. a Protocol that is not @runtime_checkable, or that has non-method members
+            return False
     return False
 
 

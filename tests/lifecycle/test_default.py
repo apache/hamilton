@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Protocol
+
 import pytest
 
 from hamilton import ad_hoc_utils, driver
@@ -39,6 +41,29 @@ def test_noedge_input_type_checking_with_adapter():
     )
     actual = dr.execute(["baz"], inputs={"a": 1.02, "number": "aaasdfdsf"})
     assert actual == {"baz": "1.02 2 aaasdfdsf"}
+
+
+def test_noedge_input_type_checking_with_protocol_that_is_not_runtime_checkable():
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    class FileReader:
+        def read(self) -> str:
+            return "data"
+
+    def reader() -> FileReader:
+        return FileReader()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(reader, content))
+        .with_adapters(default.NoEdgeAndInputTypeChecking())
+        .build()
+    )
+    assert dr.execute(["content"]) == {"content": "data"}
 
 
 def test_function_input_output_type_checker_handles_pep604_union_of_generics():
