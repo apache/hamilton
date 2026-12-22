@@ -145,7 +145,11 @@ def diff_schemas(
                 value=_diff_mappings(current=current_field, reference=reference_field),
             )
 
-            if check_field_metadata and (field_diff.value["metadata"].diff != Diff.EQUAL):
+            if (
+                check_field_metadata
+                and field_name != SCHEMA_METADATA_FIELD
+                and field_diff.value["metadata"].diff != Diff.EQUAL
+            ):
                 current_field_metadata = current_field.get("metadata", {})
                 reference_field_metadata = reference_field.get("metadata", {})
 
@@ -195,8 +199,8 @@ def human_readable_diff(diff: dict) -> dict:
     readable_diff = {}
 
     for field_name, diff_result in diff.items():
-        # special case for the schema metadata field
-        if field_name == SCHEMA_METADATA_FIELD:
+        # special case for the schema metadata field; its value is only a diff when UNEQUAL
+        if field_name == SCHEMA_METADATA_FIELD and diff_result.diff == Diff.UNEQUAL:
             schema_metadata_diff = human_readable_diff(diff_result.value)
             if schema_metadata_diff != {}:
                 readable_diff[SCHEMA_METADATA_FIELD] = schema_metadata_diff
@@ -212,10 +216,11 @@ def human_readable_diff(diff: dict) -> dict:
             readable_diff[field_name] = diff_result.diff.value
 
         elif diff_result.diff == Diff.UNEQUAL:
-            if diff_result.value.get("cur"):
-                readable_diff[field_name] = diff_result.value
-            else:
+            # a nested diff maps names to DiffResult; otherwise the value is {"cur": ..., "ref": ...}
+            if any(isinstance(value, DiffResult) for value in diff_result.value.values()):
                 readable_diff[field_name] = human_readable_diff(diff_result.value)
+            else:
+                readable_diff[field_name] = diff_result.value
 
     return dict(sorted(readable_diff.items()))
 
