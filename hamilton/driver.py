@@ -603,6 +603,78 @@ class Driver:
         _final_vars = common.convert_output_values(final_vars, _module_set)
         return _final_vars
 
+    def _validate_execution_outputs(
+        self,
+        function_graph: graph.FunctionGraph,
+        final_vars: list[str],
+        all_nodes: set[node.Node],
+        overrides: dict[str, Any] | None,
+    ) -> None:
+        """Validate the executor's selected nodes and the standard dynamic outputs."""
+        executor = self.graph_executor
+        executor.validate(list(all_nodes))
+        if (
+            type(executor) is not TaskBasedGraphExecutor
+            or type(executor.grouping_strategy) is not grouping.GroupByRepeatableBlocks
+        ):
+            return
+
+        overridden = overrides or {}
+        expanders = [
+            current.name
+            for current in all_nodes
+            if current.node_role == node.NodeType.EXPAND and current.name not in overridden
+        ]
+        if not expanders:
+            return
+
+        def downstream(current: node.Node) -> list[node.Node]:
+            if current.node_role == node.NodeType.COLLECT:
+                return []
+            return [
+                dependent
+                for dependent in current.depended_on_by
+                if dependent.name not in overridden
+                and (
+                    dependent.node_role != node.NodeType.COLLECT
+                    or dependent.collect_dependency == current.name
+                )
+            ]
+
+        mapped, _ = function_graph.directional_dfs_traverse(
+            lambda current: [
+                dependent for dependent in downstream(current) if dependent in all_nodes
+            ],
+            expanders,
+        )
+        mapped_names = {
+            current.name
+            for current in mapped
+            if current.node_role not in (node.NodeType.EXPAND, node.NodeType.COLLECT)
+        }
+        mapped_outputs = list(dict.fromkeys(name for name in final_vars if name in mapped_names))
+        if not mapped_outputs:
+            return
+
+        first = mapped_outputs[0]
+        descendants, _ = function_graph.directional_dfs_traverse(downstream, [first])
+        collectors = [
+            current.name for current in descendants if current.node_role == node.NodeType.COLLECT
+        ]
+        if len(collectors) == 1:
+            collector = collectors[0]
+            action = "keep" if collector in final_vars else "request"
+            recovery = f"{action} Collect output {collector!r}"
+        elif collectors:
+            recovery = "choose an explicit Collect output"
+        else:
+            recovery = "define a Collect output with a Collect[...] parameter and request it"
+        raise ValueError(
+            "Mapped outputs inside a Parallelizable block cannot be requested directly. "
+            f"Remove {', '.join(map(repr, mapped_outputs))} from the requested outputs. "
+            f"To collect {first!r}, {recovery}."
+        )
+
     @deprecation.deprecated(
         warn_starting=(1, 0, 0),
         fail_starting=(2, 0, 0),
@@ -650,7 +722,7 @@ class Driver:
             ):  # here for backwards compatible driver behavior.
                 raise ValueError("Error: cycles detected in your graph.")
         all_nodes = nodes | user_nodes
-        self.graph_executor.validate(list(all_nodes))
+        self._validate_execution_outputs(function_graph, final_vars, all_nodes, overrides)
         if self.adapter.does_hook("pre_graph_execute", is_async=False):
             self.adapter.call_all_lifecycle_hooks_sync(
                 "pre_graph_execute",
@@ -726,7 +798,7 @@ class Driver:
             ):  # here for backwards compatible driver behavior.
                 raise ValueError("Error: cycles detected in your graph.")
         all_nodes = nodes | user_nodes
-        self.graph_executor.validate(list(all_nodes))
+        self._validate_execution_outputs(function_graph, final_vars, all_nodes, overrides)
         results = None
         try:
             results = self.graph_executor.execute(
@@ -1713,7 +1785,7 @@ class Driver:
         final_var_names = self._create_final_vars(final_vars)
         nodes, user_nodes = self.graph.get_upstream_nodes(final_var_names, inputs, overrides)
         Driver.validate_inputs(self.graph, self.adapter, user_nodes, inputs, nodes)
-        self.graph_executor.validate(list(nodes | user_nodes))
+        self._validate_execution_outputs(self.graph, final_var_names, nodes | user_nodes, overrides)
 
     def validate_materialization(
         self,
@@ -1750,7 +1822,9 @@ class Driver:
         )
         Driver.validate_inputs(function_graph, self.adapter, user_nodes, inputs, nodes)
         all_nodes = nodes | user_nodes
-        self.graph_executor.validate(list(all_nodes))
+        self._validate_execution_outputs(
+            function_graph, final_vars + materializer_vars, all_nodes, overrides
+        )
 
     @property
     def cache(self) -> HamiltonCacheAdapter:

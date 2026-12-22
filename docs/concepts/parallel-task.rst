@@ -111,6 +111,12 @@ Thus, when you write a DAG like this (a simple map-reduce pattern):
 The block containing ``counts`` and ``url_loaded`` runs as one task per URL yielded by
 ``url`` on the remote executor.
 
+With the default dynamic grouping strategy, request the `Collect[]` output to return
+results computed per URL. For this example, ``dr.execute(["counts"])`` raises ``ValueError`` before
+any node runs, even if you also request ``total_words``. Drop ``counts`` from the request
+and use ``dr.execute(["total_words"])`` for the total. To get the individual counts,
+return ``list(counts)`` from your `Collect[]` function and request its output.
+
 Note that we currently have the following caveats:
 
 1. No nested `Parallelizable[]`/`Collect[]` blocks -- we only allow one level of parallelization
