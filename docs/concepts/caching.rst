@@ -383,19 +383,19 @@ Here's how to set the max depth:
 
 .. code-block:: python
 
-    from hamilton.io import fingerprinting
+    from hamilton.caching import fingerprinting
     fingerprinting.set_max_depth(depth=3)
 
 
 Support additional types
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Additional types can be supported by registering a hashing function via the module ``hamilton.io.fingerprinting``. It uses `@functools.singledispatch <https://docs.python.org/3/library/functools.html#functools.singledispatch>`_ to register the hashing function per Python type. The function must return a ``str``. The code snippets shows how to support polars ``DataFrame``:
+Additional types can be supported by registering a hashing function via the module ``hamilton.caching.fingerprinting``. It uses `@functools.singledispatch <https://docs.python.org/3/library/functools.html#functools.singledispatch>`_ to register the hashing function per Python type. The function must return a ``str``. The code snippets shows how to support polars ``DataFrame``:
 
 .. code-block:: python
 
     import polars as pl
-    from hamilton.io import fingerprinting
+    from hamilton.caching import fingerprinting
 
     # specify the type via the decorator
     @fingerprinting.hash_value.register(pl.DataFrame)
@@ -412,7 +412,7 @@ Alternatively, you can register functions without using decorators.
 
 .. code-block:: python
 
-    from hamilton.io import fingerprinting
+    from hamilton.caching import fingerprinting
 
     def hash_polars_dataframe(obj, *args, **kwargs) -> str: ...
 
