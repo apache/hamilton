@@ -59,7 +59,7 @@ def _safe_subclass(candidate_type: type, base_type: type) -> bool:
         try:
             return issubclass(candidate_type, base_type)
         except TypeError:
-            # e.g. a Protocol that is not @runtime_checkable, or that has non-method members
+            # e.g. a TypedDict, or a Protocol that is not @runtime_checkable or has non-method members
             return False
     return False
 
