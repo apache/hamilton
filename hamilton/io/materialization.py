@@ -269,6 +269,7 @@ class MaterializerFactory:
                 typ=self.result_builder.output_type(),
                 doc_string=f"Builds the result for {self.id} materializer",
                 callabl=join_function,
+                tags={"hamilton.materializer": self.id},
                 input_types={dep.name: dep.type for dep in node_dependencies},
                 originating_functions=(
                     None if self.result_builder is None else [self.result_builder.build_result]

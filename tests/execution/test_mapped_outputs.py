@@ -15,11 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import pickle
+
 import pytest
 
-from hamilton import ad_hoc_utils, driver
+from hamilton import ad_hoc_utils, base, driver
 from hamilton.execution.executors import SynchronousLocalTaskExecutor
-from hamilton.execution.grouping import GroupByRepeatableBlocks
+from hamilton.execution.grouping import GroupByRepeatableBlocks, GroupNodesIndividually
+from hamilton.htypes import Collect
+from hamilton.io.materialization import to
 from hamilton.lifecycle.base import BasePreNodeExecute
 
 from tests.resources.dynamic_parallelism import parallel_collect_multiple_arguments as flow
@@ -144,7 +148,53 @@ class CustomRepeatableBlocks(GroupByRepeatableBlocks):
     pass
 
 
-def test_custom_grouping_keeps_its_output_contract():
+def test_repeatable_block_subclass_rejects_mapped_outputs():
     dr = build(flow, grouping_strategy=CustomRepeatableBlocks())
+    with pytest.raises(ValueError, match="Remove 'double'.*request Collect output 'summed'"):
+        dr.execute(["double"], inputs={"iterations": 3})
+    assert not flow._fn_call_counter
+
+
+def test_task_executor_subclass_rejects_mapped_outputs(dr):
+    class CustomExecutor(driver.TaskBasedGraphExecutor):
+        pass
+
+    executor = dr.graph_executor
+    dr.graph_executor = CustomExecutor(
+        executor.execution_manager, executor.grouping_strategy, executor.adapter
+    )
+    with pytest.raises(ValueError, match="Remove 'double'"):
+        dr.validate_execution(["double"], inputs={"iterations": 3})
+
+
+def test_other_grouping_strategies_control_their_own_outputs():
+    dr = build(flow, grouping_strategy=GroupNodesIndividually())
     dr.validate_execution(["double"], inputs={"iterations": 3})
-    assert dr.execute(["double"], inputs={"iterations": 3}) == {"double": [0, 1, 2, 0, 1, 2]}
+
+
+@pytest.mark.parametrize("method", ["validate_materialization", "materialize"])
+@pytest.mark.parametrize("combine", [None, base.DictResult()])
+def test_materializer_points_to_mapped_dependency_and_collector(dr, tmp_path, method, combine):
+    path = tmp_path / "result.pkl"
+    saver = to.pickle(id="m", dependencies=["double"], combine=combine, path=str(path))
+    with pytest.raises(ValueError) as error:
+        getattr(dr, method)(saver, inputs={"iterations": 3})
+    assert "Materializer 'm'" in str(error.value)
+    assert "mapped dependency 'double'" in str(error.value)
+    assert "use Collect output 'summed'" in str(error.value)
+    assert not flow._fn_call_counter
+    assert not path.exists()
+    if method == "materialize":
+        fixed = to.pickle(id="m", dependencies=["summed"], combine=combine, path=str(path))
+        dr.materialize(fixed, inputs={"iterations": 3})
+        assert pickle.loads(path.read_bytes()) == ({"summed": 3} if combine else 3)
+
+
+def test_multiple_collectors_are_listed_as_alternatives():
+    def maximum(double: Collect[int]) -> int:
+        return max(double)
+
+    dr = build(flow, ad_hoc_utils.create_temporary_module(maximum))
+    with pytest.raises(ValueError, match="choose one Collect output from 'maximum', 'summed'"):
+        dr.execute(["double"], inputs={"iterations": 3})
+    assert not flow._fn_call_counter

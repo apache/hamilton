@@ -174,7 +174,7 @@ class DefaultGraphExecutor(GraphExecutor):
 
 class TaskBasedGraphExecutor(GraphExecutor):
     def validate(self, nodes_to_execute: list[node.Node]):
-        """Currently this can run every valid graph"""
+        """All node types are supported. Output validation also needs the requested names."""
         pass
 
     def __init__(
@@ -193,6 +193,101 @@ class TaskBasedGraphExecutor(GraphExecutor):
         self.execution_manager = execution_manager
         self.grouping_strategy = grouping_strategy
         self.adapter = adapter
+
+    def _validate_outputs(
+        self,
+        function_graph: graph.FunctionGraph,
+        final_vars: list[str],
+        all_nodes: set[node.Node],
+        overrides: dict[str, Any] | None,
+    ) -> None:
+        """Reject per-item outputs in active repeatable blocks before scheduling any tasks."""
+        if not isinstance(self.grouping_strategy, grouping.GroupByRepeatableBlocks):
+            return
+
+        overridden = overrides or {}
+        expanders = [
+            current.name
+            for current in all_nodes
+            if current.node_role == node.NodeType.EXPAND and current.name not in overridden
+        ]
+        if not expanders:
+            return
+
+        mapped, _ = function_graph.directional_dfs_traverse(
+            lambda current: [
+                dependent
+                for dependent in current.depended_on_by
+                if dependent in all_nodes
+                and dependent.name not in overridden
+                and dependent.node_role != node.NodeType.COLLECT
+            ],
+            expanders,
+        )
+        mapped_names = {current.name for current in mapped} - set(expanders)
+        mapped_outputs = list(dict.fromkeys(name for name in final_vars if name in mapped_names))
+        if not mapped_outputs:
+            return
+
+        output = function_graph.nodes[mapped_outputs[0]]
+        is_saver = output.tags.get("hamilton.data_saver")
+        if is_saver:
+            dependency = next(dep for dep in output.dependencies if dep in mapped)
+            if dependency.tags.get("hamilton.materializer") == output.name:
+                dependency = next(dep for dep in dependency.dependencies if dep in mapped)
+            first = dependency.name
+            problem = (
+                f"Materializer {output.name!r} cannot save mapped dependency {first!r} directly."
+            )
+        else:
+            first = output.name
+            direct = [
+                name
+                for name in mapped_outputs
+                if not function_graph.nodes[name].tags.get("hamilton.data_saver")
+            ]
+            problem = (
+                "Mapped outputs inside a Parallelizable block cannot be requested directly. "
+                f"Remove {', '.join(map(repr, direct))} from the requested outputs."
+            )
+
+        collectors = self._collect_outputs(function_graph, first, overridden)
+        if len(collectors) == 1:
+            collector = collectors[0]
+            if is_saver:
+                recovery = f"use Collect output {collector!r} as the materializer dependency"
+            else:
+                action = "keep" if collector in final_vars else "request"
+                recovery = f"{action} Collect output {collector!r}"
+        elif collectors:
+            recovery = f"choose one Collect output from {', '.join(map(repr, collectors))}"
+        else:
+            recovery = "define a Collect output with a Collect[...] parameter and use it"
+        raise ValueError(f"{problem} To collect {first!r}, {recovery}.")
+
+    @staticmethod
+    def _collect_outputs(
+        function_graph: graph.FunctionGraph, name: str, overridden: dict[str, Any]
+    ) -> list[str]:
+        """Find the first Collect boundaries downstream of a mapped name, even outside the request."""
+
+        def downstream(current: node.Node) -> list[node.Node]:
+            if current.node_role == node.NodeType.COLLECT:
+                return []
+            return [
+                dependent
+                for dependent in current.depended_on_by
+                if dependent.name not in overridden
+                and (
+                    dependent.node_role != node.NodeType.COLLECT
+                    or dependent.collect_dependency == current.name
+                )
+            ]
+
+        descendants, _ = function_graph.directional_dfs_traverse(downstream, [name])
+        return sorted(
+            current.name for current in descendants if current.node_role == node.NodeType.COLLECT
+        )
 
     def execute(
         self,
@@ -610,70 +705,10 @@ class Driver:
         all_nodes: set[node.Node],
         overrides: dict[str, Any] | None,
     ) -> None:
-        """Validate the executor's selected nodes and the standard dynamic outputs."""
-        executor = self.graph_executor
-        executor.validate(list(all_nodes))
-        if (
-            type(executor) is not TaskBasedGraphExecutor
-            or type(executor.grouping_strategy) is not grouping.GroupByRepeatableBlocks
-        ):
-            return
-
-        overridden = overrides or {}
-        expanders = [
-            current.name
-            for current in all_nodes
-            if current.node_role == node.NodeType.EXPAND and current.name not in overridden
-        ]
-        if not expanders:
-            return
-
-        def downstream(current: node.Node) -> list[node.Node]:
-            if current.node_role == node.NodeType.COLLECT:
-                return []
-            return [
-                dependent
-                for dependent in current.depended_on_by
-                if dependent.name not in overridden
-                and (
-                    dependent.node_role != node.NodeType.COLLECT
-                    or dependent.collect_dependency == current.name
-                )
-            ]
-
-        mapped, _ = function_graph.directional_dfs_traverse(
-            lambda current: [
-                dependent for dependent in downstream(current) if dependent in all_nodes
-            ],
-            expanders,
-        )
-        mapped_names = {
-            current.name
-            for current in mapped
-            if current.node_role not in (node.NodeType.EXPAND, node.NodeType.COLLECT)
-        }
-        mapped_outputs = list(dict.fromkeys(name for name in final_vars if name in mapped_names))
-        if not mapped_outputs:
-            return
-
-        first = mapped_outputs[0]
-        descendants, _ = function_graph.directional_dfs_traverse(downstream, [first])
-        collectors = [
-            current.name for current in descendants if current.node_role == node.NodeType.COLLECT
-        ]
-        if len(collectors) == 1:
-            collector = collectors[0]
-            action = "keep" if collector in final_vars else "request"
-            recovery = f"{action} Collect output {collector!r}"
-        elif collectors:
-            recovery = "choose an explicit Collect output"
-        else:
-            recovery = "define a Collect output with a Collect[...] parameter and request it"
-        raise ValueError(
-            "Mapped outputs inside a Parallelizable block cannot be requested directly. "
-            f"Remove {', '.join(map(repr, mapped_outputs))} from the requested outputs. "
-            f"To collect {first!r}, {recovery}."
-        )
+        """Validate the selected nodes and any task-specific output restrictions."""
+        self.graph_executor.validate(list(all_nodes))
+        if isinstance(self.graph_executor, TaskBasedGraphExecutor):
+            self.graph_executor._validate_outputs(function_graph, final_vars, all_nodes, overrides)
 
     @deprecation.deprecated(
         warn_starting=(1, 0, 0),
