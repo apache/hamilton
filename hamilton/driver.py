@@ -2097,6 +2097,7 @@ class Builder:
         new_builder.v2_executor = self.v2_executor
         new_builder.config = self.config.copy()
         new_builder.modules = self.modules.copy()
+        new_builder._allow_module_overrides = self._allow_module_overrides
         new_builder.legacy_graph_adapter = self.legacy_graph_adapter
         new_builder.adapters = self.adapters.copy()
         new_builder.materializers = self.materializers.copy()
