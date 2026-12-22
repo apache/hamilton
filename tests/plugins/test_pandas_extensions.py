@@ -511,3 +511,30 @@ def test_pandas_fwf_reader() -> None:
         "department",
         "email",
     ]
+
+
+@pytest.mark.parametrize(
+    ("content", "kwargs", "expected"),
+    [
+        ("1,2\n3,4\n", {"header": None}, pd.DataFrame({0: [1, 3], 1: [2, 4]})),
+        ("a;b\n1,5;2\n", {"sep": ";", "decimal": ","}, pd.DataFrame({"a": [1.5], "b": [2]})),
+        (
+            "a,b\n1,2\ntotal,2\n",
+            {"skipfooter": 1, "engine": "python"},
+            pd.DataFrame({"a": [1], "b": [2]}),
+        ),
+        ("a|b\n1|2\n", {"sep": None, "engine": "python"}, pd.DataFrame({"a": [1], "b": [2]})),
+        ("a|b\n1|2\n", {"delimiter": "|"}, pd.DataFrame({"a": [1], "b": [2]})),
+    ],
+    ids=["no_header", "decimal", "skipfooter", "sniffed_sep", "delimiter"],
+)
+def test_pandas_csv_reader_passes_options_to_pandas(
+    tmp_path: pathlib.Path, content: str, kwargs: dict, expected: pd.DataFrame
+) -> None:
+    file_path = tmp_path / "test.csv"
+    file_path.write_text(content)
+
+    df, _ = PandasCSVReader(path=file_path, **kwargs).load_data(pd.DataFrame)
+
+    # the reader defaults to the numpy_nullable dtype backend, so only values are compared
+    pd.testing.assert_frame_equal(df, expected, check_dtype=False)

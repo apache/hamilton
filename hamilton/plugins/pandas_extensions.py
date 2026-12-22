@@ -167,12 +167,16 @@ class PandasCSVReader(DataLoader):
 
     def _get_loading_kwargs(self) -> dict[str, Any]:
         kwargs = {}
-        if self.sep is not None:
+        # delimiter is an alias of sep and pandas raises when both are passed, so the default
+        # sep is left out when delimiter is set. sep=None asks pandas to detect the separator.
+        if self.delimiter is None:
             kwargs["sep"] = self.sep
-        if self.delimiter is not None:
+        else:
             kwargs["delimiter"] = self.delimiter
-        if self.header is not None:
-            kwargs["header"] = self.header
+            if self.sep not in (None, ","):
+                kwargs["sep"] = self.sep
+        # header=None means the file has no header row, so it has to reach pandas
+        kwargs["header"] = self.header
         if self.names is not None:
             kwargs["names"] = self.names
         if self.index_col is not None:
@@ -193,6 +197,8 @@ class PandasCSVReader(DataLoader):
             kwargs["skipinitialspace"] = self.skipinitialspace
         if self.skiprows is not None:
             kwargs["skiprows"] = self.skiprows
+        if self.skipfooter:
+            kwargs["skipfooter"] = self.skipfooter
         if self.nrows is not None:
             kwargs["nrows"] = self.nrows
         if self.na_values is not None:
@@ -223,6 +229,8 @@ class PandasCSVReader(DataLoader):
             kwargs["compression"] = self.compression
         if self.thousands is not None:
             kwargs["thousands"] = self.thousands
+        if self.decimal is not None:
+            kwargs["decimal"] = self.decimal
         if self.lineterminator is not None:
             kwargs["lineterminator"] = self.lineterminator
         if self.quotechar is not None:
