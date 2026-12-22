@@ -99,6 +99,27 @@ def test_schema_edited_node(schema1: pyarrow.Schema, schema3: pyarrow.Schema):
     assert human_readable_diff == {"bar": {"type": {"cur": "int64", "ref": "double"}}}
 
 
+def test_schema_edited_node_with_equal_schema_metadata(
+    schema1: pyarrow.Schema, schema3: pyarrow.Schema, metadata1: dict
+):
+    schema_diff = h_schema.diff_schemas(
+        schema1.with_metadata(metadata1), schema3.with_metadata(metadata1)
+    )
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"bar": {"type": {"cur": "int64", "ref": "double"}}}
+
+
+def test_schema_edited_node_with_falsy_current_value():
+    current = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), nullable=False)])
+    reference = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), nullable=True)])
+
+    schema_diff = h_schema.diff_schemas(current, reference)
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"foo": {"nullable": {"cur": False, "ref": True}}}
+
+
 def test_schema_equal_no_schema_metadata_diff(schema1: pyarrow.Schema):
     metadata = {"key": "value"}
     schema1 = schema1.with_metadata(metadata)
