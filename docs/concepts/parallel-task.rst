@@ -100,7 +100,7 @@ Thus, when you write a DAG like this (a simple map-reduce pattern):
             yield url_
 
     def url_loaded(url: str) -> str:
-        return _load(urls)
+        return _load(url)
 
     def counts(url_loaded: str) -> int:
         return len(url_loaded.split(" "))
@@ -108,8 +108,8 @@ Thus, when you write a DAG like this (a simple map-reduce pattern):
     def total_words(counts: Collect[int]) -> int:
         return sum(counts)
 
-The block containing `counts` and `url_loaded` will get marked as one task, repeated for each URL in url_loaded,
-and run on the remote executor (which in this case is the `ThreadPoolExecutor`).
+The block containing ``counts`` and ``url_loaded`` runs as one task per URL yielded by
+``url`` on the remote executor.
 
 Note that we currently have the following caveats:
 
