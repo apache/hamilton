@@ -360,4 +360,10 @@ def hash_numpy_array(obj, *args, depth: int = 0, **kwargs) -> str:
     identical bit patterns) would produce identical hashes.
     """
     metadata = f"{obj.shape}:{obj.dtype}".encode()
+    if obj.dtype.hasobject:
+        # the buffer holds references to the cells instead of their values
+        cells_hash = hash_sequence(obj.ravel().tolist(), depth=depth)
+        if cells_hash == UNHASHABLE:
+            return UNHASHABLE
+        return hash_bytes(metadata + cells_hash.encode())
     return hash_bytes(metadata + obj.tobytes(), depth=depth)
