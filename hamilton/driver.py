@@ -1710,7 +1710,8 @@ class Driver:
         :param inputs: Inputs to pass to execution.
         :raise ValueError: if any issues with executino can be detected.
         """
-        nodes, user_nodes = self.graph.get_upstream_nodes(final_vars, inputs, overrides)
+        final_var_names = self._create_final_vars(final_vars)
+        nodes, user_nodes = self.graph.get_upstream_nodes(final_var_names, inputs, overrides)
         Driver.validate_inputs(self.graph, self.adapter, user_nodes, inputs, nodes)
         self.graph_executor.validate(list(nodes | user_nodes))
 
