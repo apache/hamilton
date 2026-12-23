@@ -25,7 +25,6 @@ import fractions
 import functools
 import hashlib
 import importlib
-import pathlib
 import sys
 import types
 import uuid
@@ -516,8 +515,6 @@ def test_hash_cross_type_primitives_differ():
 @pytest.mark.parametrize(
     ("obj", "equal_obj", "different_obj"),
     [
-        (pathlib.Path("data/a.csv"), pathlib.Path("data") / "a.csv", pathlib.Path("data/b.csv")),
-        (pathlib.PurePosixPath("a"), pathlib.PurePosixPath("a"), pathlib.PurePosixPath("b")),
         (decimal.Decimal("1.5"), decimal.Decimal("1.5"), decimal.Decimal("2.5")),
         (fractions.Fraction(1, 3), fractions.Fraction(2, 6), fractions.Fraction(1, 4)),
         (uuid.UUID(int=1), uuid.UUID(int=1), uuid.UUID(int=2)),
@@ -530,7 +527,3 @@ def test_hash_stdlib_value_types(obj, equal_obj, different_obj):
     assert fingerprint != fingerprinting.UNHASHABLE
     assert fingerprint == fingerprinting.hash_value(equal_obj)
     assert fingerprint != fingerprinting.hash_value(different_obj)
-
-
-def test_hash_path_differs_from_str():
-    assert fingerprinting.hash_value(pathlib.Path("a.csv")) != fingerprinting.hash_value("a.csv")

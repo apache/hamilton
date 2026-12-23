@@ -16,6 +16,7 @@
 # under the License.
 
 import itertools
+from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -819,27 +820,27 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
         assert results["total"] == 3
 
 
-def test_path_input_is_cached(tmp_path):
-    def size(path: Path) -> int:
-        return len(str(path))
+def test_decimal_input_is_cached(tmp_path):
+    def doubled(amount: Decimal) -> Decimal:
+        return amount * 2
 
     cache = HamiltonCacheAdapter(path=tmp_path)
-    module = ad_hoc_utils.create_temporary_module(size)
+    module = ad_hoc_utils.create_temporary_module(doubled)
 
     execute_dataflow(
-        module=module, cache=cache, final_vars=["size"], inputs={"path": Path("a.csv")}
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("1.5")}
     )
-    check_execution(cache=cache, did=["size"])
+    check_execution(cache=cache, did=["doubled"])
 
     execute_dataflow(
-        module=module, cache=cache, final_vars=["size"], inputs={"path": Path("a.csv")}
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("1.5")}
     )
-    check_execution(cache=cache, did_not=["size"])
+    check_execution(cache=cache, did_not=["doubled"])
 
     execute_dataflow(
-        module=module, cache=cache, final_vars=["size"], inputs={"path": Path("b.csv")}
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("2.5")}
     )
-    check_execution(cache=cache, did=["size"])
+    check_execution(cache=cache, did=["doubled"])
 
 
 def test_unhashable_result_persists_across_drivers_and_refresh(tmp_path):

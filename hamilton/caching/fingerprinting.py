@@ -41,7 +41,6 @@ import decimal
 import fractions
 import functools
 import logging
-import pathlib
 import sys
 import uuid
 from collections.abc import Mapping, Sequence, Set
@@ -144,8 +143,10 @@ def hash_value(obj, *args, depth=0, **kwargs) -> str:
 
     # check if the object comes from a module compiled into the interpreter
     # (`sys.builtin_module_names`), and if so hash its __repr__().
-    # This doesn't cover pure-Python standard library modules: types from those
-    # with a stable __repr__(), such as pathlib.Path, are registered with `hash_repr` below.
+    # This doesn't cover pure-Python standard library modules: value types from those,
+    # such as decimal.Decimal, are registered with `hash_repr` below. pathlib.Path is left
+    # out because its __repr__() doesn't change when the file's contents do, so nodes
+    # reading the file would get stale results from the cache.
     elif getattr(obj, "__module__", False):
         if obj.__module__.partition(".")[0] in sys.builtin_module_names:
             return hash_repr(obj, depth=depth)
@@ -166,7 +167,6 @@ def hash_none(obj, *args, **kwargs) -> str:
     return NONE_HASH
 
 
-@hash_value.register(pathlib.PurePath)
 @hash_value.register(decimal.Decimal)
 @hash_value.register(fractions.Fraction)
 @hash_value.register(uuid.UUID)
