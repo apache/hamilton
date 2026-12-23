@@ -17,7 +17,7 @@
 
 import pandas as pd
 
-_grain_mapping = {"day": "D", "week": "W", "month": "M"}
+_grain_mapping = {"day": "D", "week": "W", "month": pd.offsets.MonthEnd()}
 
 
 def _validate_grain(grain: str):
