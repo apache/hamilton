@@ -18,6 +18,7 @@
 import itertools
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -849,6 +850,19 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
     for _ in range(2):
         results = execute_dataflow(module=module, cache=cache, final_vars=["total"])
         assert results["total"] == 3
+
+
+def test_object_array_input_with_changed_cell_recomputes(tmp_path):
+    def total(orders: np.ndarray) -> float:
+        return sum(order["price"] for order in orders)
+
+    module = ad_hoc_utils.create_temporary_module(total)
+    dr = driver.Builder().with_modules(module).with_cache(path=tmp_path).build()
+    orders = np.array([{"price": 10.0}, {"price": 5.0}], dtype=object)
+    assert dr.execute(["total"], inputs={"orders": orders}) == {"total": 15.0}
+
+    orders[0]["price"] = 100.0
+    assert dr.execute(["total"], inputs={"orders": orders}) == {"total": 105.0}
 
 
 def test_unhashable_result_persists_across_drivers_and_refresh(tmp_path):
