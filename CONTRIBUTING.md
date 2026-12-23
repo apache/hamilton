@@ -20,6 +20,15 @@
 
 # Guidance on how to contribute
 
+For optional agent assistance, open the relevant skill from a trusted checkout and
+ask your agent to follow it from the repository root. No plugin install is required.
+
+- [hamilton-pr-review](.agents/skills/hamilton-pr-review/SKILL.md) — review a PR end-to-end and draft feedback.
+
+Codex and Copilot discover the skills in `.agents/skills/`. Claude Code exposes
+`/hamilton-pr-review` through a Markdown link in `.claude/skills/`.
+Edit the canonical instructions in `.agents/skills/`. No symlinks are required.
+
 > All contributions to this project will be released under the [Apache 2.0 License](LICENSE). .
 > By submitting a pull request or filing a bug, issue, or
 > feature request, you are agreeing to comply with this waiver of copyright interest.
