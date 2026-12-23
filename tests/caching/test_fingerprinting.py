@@ -20,11 +20,14 @@ complex types, many tests are not "true" unit tests. The base cases are
 the original `hash_value()` and the `hash_primitive()` functions.
 """
 
+import decimal
+import fractions
 import functools
 import hashlib
 import importlib
 import sys
 import types
+import uuid
 
 import numpy as np
 import pandas as pd
@@ -507,3 +510,20 @@ def test_hash_cross_type_primitives_differ():
         fingerprinting.hash_value("1.0"),
     }
     assert len(fingerprints) == 5
+
+
+@pytest.mark.parametrize(
+    ("obj", "equal_obj", "different_obj"),
+    [
+        (decimal.Decimal("1.5"), decimal.Decimal("1.5"), decimal.Decimal("2.5")),
+        (fractions.Fraction(1, 3), fractions.Fraction(2, 6), fractions.Fraction(1, 4)),
+        (uuid.UUID(int=1), uuid.UUID(int=1), uuid.UUID(int=2)),
+    ],
+)
+def test_hash_stdlib_value_types(obj, equal_obj, different_obj):
+    """These types have no `__dict__` and come from pure-Python modules, so the
+    `hash_value` base case can't fingerprint them and they need a registration."""
+    fingerprint = fingerprinting.hash_value(obj)
+    assert fingerprint != fingerprinting.UNHASHABLE
+    assert fingerprint == fingerprinting.hash_value(equal_obj)
+    assert fingerprint != fingerprinting.hash_value(different_obj)

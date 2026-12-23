@@ -16,6 +16,7 @@
 # under the License.
 
 import itertools
+from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
@@ -849,6 +850,29 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
     for _ in range(2):
         results = execute_dataflow(module=module, cache=cache, final_vars=["total"])
         assert results["total"] == 3
+
+
+def test_decimal_input_is_cached(tmp_path):
+    def doubled(amount: Decimal) -> Decimal:
+        return amount * 2
+
+    cache = HamiltonCacheAdapter(path=tmp_path)
+    module = ad_hoc_utils.create_temporary_module(doubled)
+
+    execute_dataflow(
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("1.5")}
+    )
+    check_execution(cache=cache, did=["doubled"])
+
+    execute_dataflow(
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("1.5")}
+    )
+    check_execution(cache=cache, did_not=["doubled"])
+
+    execute_dataflow(
+        module=module, cache=cache, final_vars=["doubled"], inputs={"amount": Decimal("2.5")}
+    )
+    check_execution(cache=cache, did=["doubled"])
 
 
 def test_unhashable_result_persists_across_drivers_and_refresh(tmp_path):
