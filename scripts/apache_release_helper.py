@@ -239,6 +239,12 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     for path in (sdist, wheel):
         if not path.is_file():
             raise FileNotFoundError(f"Missing build output: {path}")
+    if is_ui:
+        subprocess.run(
+            [sys.executable, "check_licenses.py", "--wheel", wheel.resolve()],
+            cwd=frontend,
+            check=True,
+        )
     subprocess.run(["twine", "check", sdist, wheel], check=True)
     return [sdist, wheel]
 
