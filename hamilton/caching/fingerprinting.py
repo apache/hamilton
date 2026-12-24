@@ -125,8 +125,8 @@ def hash_value(obj, *args, depth=0, **kwargs) -> str:
     """Fingerprinting strategy that computes a hash of the
     full Python object.
 
-    The default case hashes the `__dict__` attribute of the
-    object (recursive).
+    The default case hashes the class name and the `__dict__` attribute
+    of the object (recursive).
     """
     if depth > MAX_DEPTH:
         return UNHASHABLE
@@ -136,7 +136,14 @@ def hash_value(obj, *args, depth=0, **kwargs) -> str:
     # for a hash in the default case.
     # Objects that return an empty dict should be skipped (very odd behavior, happens with pandas type)
     if getattr(obj, "__dict__", {}) != {}:
-        return hash_value(obj.__dict__, depth=depth + 1)
+        dict_hash = hash_value(obj.__dict__, depth=depth + 1)
+        # See hash_sequence: an unhashable part must not be folded into a structural hash.
+        if dict_hash == UNHASHABLE:
+            return UNHASHABLE
+        # The class is part of the hash because objects of different classes can have the same
+        # attributes and still behave differently.
+        cls = type(obj)
+        return _hash_bytes(f"{cls.__module__}.{cls.__qualname__}:{dict_hash}".encode())
 
     # check if the object comes from a module part of the standard library
     # if it's the case, hash it's __repr__(), which is a string representation of the object
