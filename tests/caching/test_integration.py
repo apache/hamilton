@@ -33,6 +33,7 @@ from hamilton.execution.executors import (
 )
 from hamilton.function_modifiers import cache as cache_decorator
 from hamilton.function_modifiers import datasaver
+from hamilton.htypes import Collect, Parallelizable
 
 # `metadata_store` and `result_store` are imported but not directly used because they
 # are pytest fixtures automatically provided to tests
@@ -529,6 +530,35 @@ def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metada
     assert execute(build(), second) == refreshed
     assert execute(build(), first) == first_result
     assert first.read_text(encoding="utf-8") == "order-1\n"
+
+
+def test_cached_parallel_saver_returns_each_items_metadata(tmp_path):
+    saved = []
+
+    def item() -> Parallelizable[int]:
+        yield from range(3)
+
+    @datasaver()
+    def save_item(item: int) -> dict:
+        saved.append(item)
+        return {"id": item}
+
+    def saved_ids(save_item: Collect[dict]) -> list:
+        return sorted(metadata["id"] for metadata in save_item)
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(item, save_item, saved_ids))
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_remote_executor(SynchronousLocalTaskExecutor())
+        # A cached collector would hide which metadata each task returned.
+        .with_cache(path=tmp_path, default_saver_behavior="default", recompute=["saved_ids"])
+        .build()
+    )
+
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert sorted(saved) == [0, 1, 2]
 
 
 def test_disable_behavior(tmp_path):
