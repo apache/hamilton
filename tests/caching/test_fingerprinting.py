@@ -86,26 +86,32 @@ def test_hash_recursively():
             self.foo = "foo"
             self.obj = obj
 
-    foo0 = Foo(obj=None)
-    foo1 = Foo(obj=foo0)
-    foo2 = Foo(obj=foo1)
+    def nested(value):
+        return Foo(obj=Foo(obj=Foo(obj=value)))
 
-    foo0_dict = {"foo": "foo", "obj": None}
-    foo1_dict = {"foo": "foo", "obj": foo0_dict}
-    foo2_dict = {"foo": "foo", "obj": foo1_dict}
+    assert fingerprinting.hash_value(nested(1)) == fingerprinting.hash_value(nested(1))
+    assert fingerprinting.hash_value(nested(1)) != fingerprinting.hash_value(nested(2))
 
-    assert foo0.__dict__ == foo0_dict
-    # NOTE foo2.__dict__ != foo2_dict, because foo2.__dict__ holds
-    # a reference to the object foo1, which is not the case for foo2_dict
 
-    fingerprint0 = fingerprinting.hash_value(foo0)
-    assert fingerprint0 == fingerprinting.hash_value(foo0_dict)
+def test_hash_objects_of_different_classes_differ():
+    """Objects with the same attributes can behave differently if their classes differ,
+    so they must not share a fingerprint, including when they're nested.
+    """
 
-    fingerprint1 = fingerprinting.hash_value(foo1)
-    assert fingerprint1 == fingerprinting.hash_value(foo1_dict)
+    class Foo:
+        def __init__(self, value):
+            self.value = value
 
-    fingerprint2 = fingerprinting.hash_value(foo2)
-    assert fingerprint2 == fingerprinting.hash_value(foo2_dict)
+    class Bar(Foo): ...  # noqa: E701
+
+    foo, bar = Foo(1), Bar(1)
+    assert foo.__dict__ == bar.__dict__
+
+    hash_value = fingerprinting.hash_value
+    assert len({hash_value(foo), hash_value(bar), hash_value(foo.__dict__)}) == 3
+    assert hash_value([foo]) != hash_value([bar])
+    assert hash_value({"key": foo}) != hash_value({"key": bar})
+    assert hash_value(Foo(foo)) != hash_value(Foo(bar))
 
 
 def test_max_recursion_depth():
@@ -122,11 +128,8 @@ def test_max_recursion_depth():
     foo1 = Foo(obj=foo0)
     foo2 = Foo(obj=foo1)
 
-    foo0_dict = {"foo": "foo", "obj": None}
-    assert foo0.__dict__ == foo0_dict
-
     fingerprint0 = fingerprinting.hash_value(foo0)
-    assert fingerprint0 == fingerprinting.hash_value(foo0_dict)
+    assert fingerprint0 != fingerprinting.UNHASHABLE
 
     fingerprinting.set_max_depth(1)
     # equivalent after reaching max depth
