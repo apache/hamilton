@@ -32,6 +32,8 @@ from hamilton.execution.executors import (
     SynchronousLocalTaskExecutor,
 )
 from hamilton.function_modifiers import cache as cache_decorator
+from hamilton.function_modifiers import datasaver
+from hamilton.htypes import Collect, Parallelizable
 
 # `metadata_store` and `result_store` are imported but not directly used because they
 # are pytest fixtures automatically provided to tests
@@ -502,6 +504,93 @@ def test_recompute_refreshes_persistent_cache_for_later_default_runs(tmp_path):
     resumed = driver.Builder().with_modules(module).with_cache(path=cache_path).build()
     assert resumed.execute(["rendered"], inputs=inputs) == {"rendered": "read:fresh"}
     check_execution(resumed.cache, did_not=["source_text", "rendered"])
+
+
+@pytest.mark.parametrize("legacy_metadata", [False, True], ids=["new_cache", "legacy_cache"])
+def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metadata):
+    @datasaver()
+    def save_orders(destination: str) -> dict:
+        path = Path(destination)
+        with path.open("a", encoding="utf-8") as output:
+            output.write("order-1\n")
+        return {"path": destination, "writes": len(path.read_text(encoding="utf-8").splitlines())}
+
+    module = ad_hoc_utils.create_temporary_module(save_orders)
+
+    def build(behavior="default"):
+        return (
+            driver.Builder()
+            .with_modules(module)
+            .with_cache(path=tmp_path / "cache", default_saver_behavior=behavior)
+            .build()
+        )
+
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    dr = build()
+
+    def execute(active_driver, path):
+        return active_driver.execute(["save_orders"], inputs={"destination": str(path)})[
+            "save_orders"
+        ]
+
+    first_result = execute(dr, first)
+    assert first_result == {"path": str(first), "writes": 1}
+    assert execute(dr, second) == {"path": str(second), "writes": 1}
+
+    if legacy_metadata:
+        # Both inputs used to share the first result via the saver name.
+        cache = dr.cache
+        run_id = cache.last_run_id
+        cache_key = cache.get_cache_key(run_id, "save_orders")
+        cache.result_store.set("save_orders__metadata", first_result)
+        cache.metadata_store.set(
+            cache_key=cache_key,
+            data_version="save_orders__metadata",
+            run_id=run_id,
+            node_name="save_orders",
+            code_version=cache.code_versions[run_id]["save_orders"],
+        )
+
+    expected_writes = 2 if legacy_metadata else 1
+    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    assert second.read_text(encoding="utf-8").splitlines() == ["order-1"] * expected_writes
+
+    refreshed = {"path": str(second), "writes": expected_writes + 1}
+    assert execute(build("recompute"), second) == refreshed
+    assert execute(build(), second) == refreshed
+    assert execute(build(), first) == first_result
+    assert first.read_text(encoding="utf-8") == "order-1\n"
+
+
+def test_cached_parallel_saver_returns_each_items_metadata(tmp_path):
+    saved = []
+
+    def item() -> Parallelizable[int]:
+        yield from range(3)
+
+    @datasaver()
+    def save_item(item: int) -> dict:
+        saved.append(item)
+        return {"id": item}
+
+    def saved_ids(save_item: Collect[dict]) -> list:
+        return sorted(metadata["id"] for metadata in save_item)
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(item, save_item, saved_ids))
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_remote_executor(SynchronousLocalTaskExecutor())
+        # A cached collector would hide which metadata each task returned.
+        .with_cache(path=tmp_path, default_saver_behavior="default", recompute=["saved_ids"])
+        .build()
+    )
+
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert sorted(saved) == [0, 1, 2]
 
 
 def test_disable_behavior(tmp_path):

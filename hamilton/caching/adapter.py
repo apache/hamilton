@@ -266,7 +266,6 @@ class HamiltonCacheAdapter(
         # attributes populated at execution time
         self.run_ids: list[str] = []
         self._fn_graphs: dict[str, FunctionGraph] = {}  # {run_id: graph}
-        self._data_savers: dict[str, Collection[str]] = {}  # {run_id: list[node_name]}
         self._data_loaders: dict[str, Collection[str]] = {}  # {run_id: list[node_name]}
         self.behaviors: dict[
             str, dict[str, CachingBehavior]
@@ -1006,9 +1005,6 @@ class HamiltonCacheAdapter(
 
                 self._data_loaders[run_id].append(main_node)
 
-            if node.tags.get("hamilton.data_saver", None) is not None:
-                self._data_savers[run_id].append(node.name)
-
         return behaviors
 
     def resolve_code_versions(
@@ -1126,10 +1122,8 @@ class HamiltonCacheAdapter(
         self.code_versions[run_id] = self.resolve_code_versions(
             run_id=run_id, final_vars=final_vars, inputs=inputs, overrides=overrides
         )
-        # the empty `._data_loaders` and `._data_savers` need to be instantiated before calling
-        # `self.resolve_behaviors` because it appends to them
+        # resolve_behaviors collects data loaders for this run.
         self._data_loaders[run_id] = []
-        self._data_savers[run_id] = []
         self.behaviors[run_id] = self.resolve_behaviors(run_id=run_id)
 
         # final vars are logged to be retrieved by the ``.view_run()`` method
@@ -1294,13 +1288,6 @@ class HamiltonCacheAdapter(
 
                 data_version = self._version_data(node_name=node_name, run_id=run_id, result=result)
 
-                # nodes collected in `._data_savers` return a dictionary of metadata
-                # this metadata often includes a timestamp, leading to an unstable hash.
-                # we do not version nor store the metadata. This node is executed for its
-                # external effect of saving a file
-                if node_name in self._data_savers[run_id]:
-                    data_version = f"{node_name}__metadata"
-
                 self._set_memory_metadata(
                     run_id=run_id, node_name=node_name, task_id=task_id, data_version=data_version
                 )
@@ -1321,6 +1308,12 @@ class HamiltonCacheAdapter(
             need_to_compute_node = True
         elif data_version == fingerprinting.UNHASHABLE:
             # must execute: the retrieved data_version is UNHASHABLE, therefore it isn't stored.
+            need_to_compute_node = True
+        elif (
+            node_.tags.get("hamilton.data_saver") is True
+            and data_version == f"{node_name}__metadata"
+        ):
+            # Legacy saver entries shared one stored result across all inputs.
             need_to_compute_node = True
         elif self.result_store.exists(data_version) is False:
             # must execute: data_version retrieved, but result store can't find result
@@ -1374,13 +1367,6 @@ class HamiltonCacheAdapter(
                 result = result[0]
 
             data_version = self._version_data(node_name=node_name, run_id=run_id, result=result)
-
-            # nodes collected in `._data_savers` return a dictionary of metadata
-            # this metadata often includes a timestamp, leading to an unstable hash.
-            # we do not version nor store the metadata. This node is executed for its
-            # external effect of saving a file
-            if node_name in self._data_savers[run_id]:
-                data_version = f"{node_name}__metadata"
 
             self._set_memory_metadata(
                 run_id=run_id, node_name=node_name, task_id=task_id, data_version=data_version
