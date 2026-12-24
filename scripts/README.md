@@ -38,6 +38,11 @@ suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
 `incubating` in the release version. Only the official Apache archive carries
 that label.
 
+The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
+Wheels omit the test. Keep `LICENSE-wheel` in the sdist and in the LSP
+`project.license-files` setting so plain Flit builds select the wheel text.
+The release helper packages that same text as `LICENSE` in the release wheel.
+
 # Packages
 
 Apache Hamilton consists of 5 independently versioned packages:
