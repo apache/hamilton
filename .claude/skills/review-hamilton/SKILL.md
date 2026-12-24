@@ -1,6 +1,6 @@
 ---
 name: review-hamilton
-description: Review or re-review Apache Hamilton PRs and draft feedback, assess CI safety, rank the backlog or learn from resolved feedback. Accepts an optional roadmap.
+description: Review Apache Hamilton PRs and prior feedback, draft pending reviews, assess CI safety, rank the backlog or learn from resolved feedback. Accepts an optional roadmap.
 argument-hint: '[<PR>|queue|ci-only <PR>|learn <PR>] [roadmap]'
 ---
 <!-- SPDX-License-Identifier: Apache-2.0 -->

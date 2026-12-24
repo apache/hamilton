@@ -1,17 +1,21 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Verification
+# Verify the change
 
-For PR review the [CI and isolation rules](../review-hamilton/safety.md) apply
-before any execution. For trusted author changes use the project environment.
-Inspect pyproject.toml, .pre-commit-config.yaml and .github/workflows/hamilton-main.yml
-on the target for current commands and extras.
+Use the project environment for trusted author changes. For a PR, follow the
+[execution rules](../review-hamilton/safety.md) first. Identify the relevant
+tests even when local execution is unavailable.
 
-Run `ruff check -- FILES` and `ruff format --check -- FILES` on changed Python,
-then `python -m pytest -v --tb=short -- TESTS` including new tests, existing callers,
-and matching tests under tests/ and plugin_tests/. Replace placeholders with
-validated literal paths. Compare the same regression test against the base.
-Check required integration extras separately. Run
-`uv run prek run --all-files --hook-stage pre-merge-commit` on a disposable copy
-because hooks can edit files. Record revision, environment, exact commands,
-pass/fail counts, skipped checks, baseline differences and missing dependencies.
+1. Check the target's `pyproject.toml` and CI workflows for dependencies and
+   commands. Include new tests, affected callers and matching cases under
+   `tests/` and `plugin_tests/`. Check plugin extras separately.
+2. Run `python -m pytest -v --tb=short -- TESTS` on the reviewed revision and
+   compare the same regression on the base. Run `ruff check -- FILES` and
+   `ruff format --check -- FILES` on changed Python. Use validated literal paths.
+3. When the project's hooks are available, follow its CI command for `prek`
+   on a disposable copy because hooks can edit files. Missing hooks don't
+   prevent focused tests. Report any required CI checks left outstanding.
+
+Record revision, environment, commands, pass/fail counts, skips, baseline
+differences and missing dependencies. Keep local results separate from CI
+and author reports.

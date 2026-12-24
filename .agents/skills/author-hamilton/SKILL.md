@@ -7,27 +7,35 @@ argument-hint: '[plan|implement|self-review] <change or diff> [roadmap]'
 
 # Prepare a Hamilton change
 
-Start with the [shared index](../shared/index.md). Ask for the problem if missing.
-Separate unrelated requests. For an unspecified action, plan against upstream main unless the
-request or existing work identifies another target. Record the actual base SHA,
-user-visible failure and desired result. Check open work with the queue collector
-and search history by caller and symptom. Compare overlapping fixes before
-proposing edits. If offline, name the unchecked overlap and how to retry.
+Read the [shared ground rules](../shared/index.md). Use the requested target
+or the change's existing base, defaulting to upstream main. Record the base
+commit. For a standalone self-review, go directly to **Self-review**.
 
-Apply the shared contract checks to the proposed change. Explain the smallest
-fix, what it preserves and what it costs. Stop here for planning requests.
+## Plan by default
 
-For a standalone self-review inspect the existing diff against the target
-without editing it. Report findings, evidence and gaps. Treat untrusted patches
-as PRs under the [execution boundary](../review-hamilton/safety.md).
+Identify the caller, current behavior and desired result. Ask if the problem
+is unclear. Search history by caller and symptom. Compare competing fixes
+using `python -I dev_tools/skills/collect.py queue` or read-only PR search.
+If offline, name the gap and how to retry.
 
-When implementation is authorized, protect local edits and work only on the
-agreed change. For behavior changes demonstrate a failing regression on the
-base, implement the fix, then run the same checks on the result. Follow the [verification guide](../shared/verify.md).
-Self-review the complete diff against the same contracts. For prose alone check
-the rendered meaning, links and examples and run applicable hooks.
+Use the [compatibility checks](../shared/contracts.md) to explain the smallest
+change, what it preserves and its maintenance cost.
+Keep unrelated requests separate. Stop here for a plan.
 
-Draft a PR using [.github/PULL_REQUEST_TEMPLATE.md](../../../.github/PULL_REQUEST_TEMPLATE.md)
-or its linked contrib template. Keep the sections and mark only proven items.
-Include user impact, alternatives, actual checks, gaps and documentation or
-migration needs. Keep private context separate.
+## Implement the plan on request
+
+For behavior changes, reproduce the failure on the base, make the agreed
+fix and [run the same checks](../shared/verify.md) again.
+For prose, check meaning, examples, links and applicable hooks.
+
+Review the complete diff as below. Draft the PR using the
+[project template](../../../.github/PULL_REQUEST_TEMPLATE.md) or its linked
+contrib template. Keep its sections and mark only verified items. Include
+user impact, alternatives, checks, gaps and any documentation or migration needs.
+
+## Self-review
+
+Compare the existing diff with its target using the [compatibility checks](../shared/contracts.md).
+Report findings, evidence and gaps without editing the diff.
+For untrusted patches follow the [PR execution rules](../review-hamilton/safety.md)
+before running anything.
