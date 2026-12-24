@@ -260,6 +260,22 @@ def test_default_data_validators(
     assert result.passes == should_pass
 
 
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64"])
+@pytest.mark.parametrize(
+    ("cls", "param"),
+    [
+        (default_validators.MeanInRangeValidatorPandasSeries, (0, 10)),
+        (default_validators.MaxStandardDevValidatorPandasSeries, 10),
+    ],
+)
+def test_statistics_validators_with_missing_values(cls, param, dtype):
+    validator = cls(**{cls.arg(): param, "importance": "warn"})
+    assert validator.validate(pd.Series([1, None, 3], dtype=dtype)).passes
+    # the mean and the standard deviation are missing too
+    assert not validator.validate(pd.Series([None, None], dtype=dtype)).passes
+    assert not validator.validate(pd.Series([], dtype=dtype)).passes
+
+
 def test_to_ensure_all_validators_added_to_default_validator_list():
     def predicate(maybe_cls: Any) -> bool:
         if not inspect.isclass(maybe_cls):

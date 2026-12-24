@@ -345,7 +345,8 @@ class MaxStandardDevValidatorPandasSeries(base.BaseDefaultValidator):
 
     def validate(self, data: pd.Series) -> base.ValidationResult:
         standard_dev = data.std()
-        passes = standard_dev <= self.max_standard_dev
+        # Nullable dtypes give pd.NA instead of NaN, and its comparisons have no truth value.
+        passes = pd.notna(standard_dev) and standard_dev <= self.max_standard_dev
         return base.ValidationResult(
             passes=passes,
             message=f"Max allowable standard dev is: {self.max_standard_dev}. "
@@ -377,7 +378,8 @@ class MeanInRangeValidatorPandasSeries(base.BaseDefaultValidator):
     def validate(self, data: pd.Series) -> base.ValidationResult:
         dataset_mean = data.mean()
         min_, max_ = self.mean_in_range
-        passes = min_ <= dataset_mean <= max_
+        # Nullable dtypes give pd.NA instead of NaN, and its comparisons have no truth value.
+        passes = pd.notna(dataset_mean) and min_ <= dataset_mean <= max_
         return base.ValidationResult(
             passes=passes,
             message=f"Dataset has mean: {dataset_mean}. This {'is ' if passes else 'is not '} "
