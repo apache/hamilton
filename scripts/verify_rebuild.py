@@ -27,7 +27,10 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from apache_release_helper import PACKAGE_CONFIGS
+if __package__:
+    from .apache_release_helper import PACKAGE_CONFIGS
+else:
+    from apache_release_helper import PACKAGE_CONFIGS
 
 
 def digest(path: Path) -> str:
