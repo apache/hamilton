@@ -77,15 +77,15 @@ class ReleaseLicenseTests(unittest.TestCase):
         ):
             self.report.write_text(contents)
             with self.subTest(contents=contents), self.assertRaises((ParseError, ValueError)):
-                verify._check_rat_report(self.report, True)
+                verify._check_rat_report(self.package, self.report, True)
 
     def test_unapproved_license_fails_unless_explicitly_report_only(self):
         self.report.write_text(
             '<rat-report><resource type="STANDARD" name="source.py">'
             '<license approval="false"/></resource></rat-report>'
         )
-        self.assertFalse(verify._check_rat_report(self.report, False))
-        self.assertTrue(verify._check_rat_report(self.report, True))
+        self.assertFalse(verify._check_rat_report(self.package, self.report, False))
+        self.assertTrue(verify._check_rat_report(self.package, self.report, True))
 
     def test_rat_process_failure_invalidates_stale_report(self):
         self.report.write_text("<rat-report/>")
@@ -103,3 +103,40 @@ class ReleaseLicenseTests(unittest.TestCase):
         jar.write_bytes(b"bad jar")
         with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
             verify.verify_licenses(str(self.package), str(jar))
+
+
+def test_rat_binary_scripts_require_headers(tmp_path, capsys):
+    source = tmp_path / "src"
+    source.mkdir()
+    missing = {
+        "new_check.sh": b"echo hello",
+        "build.bat": b"echo hello",
+        "check.py": b'#!/usr/bin/python\nprint("Licensed to the Apache Software Foundation")',
+        "run": b"#!/bin/sh\n# SPDX-License-Identifier: MIT",
+    }
+    accepted = {
+        "licensed.py": b"#!/usr/bin/python\n# Licensed to the Apache Software Foundation (ASF)",
+        "licensed.BAT": b"@echo off\r\nREM SPDX-License-Identifier: Apache-2.0\r\n",
+        "image.png": b"\x89PNG",
+    }
+    files = {**missing, **accepted}
+    for name, data in files.items():
+        (source / name).write_bytes(data)
+    (source / "excluded.sh").write_bytes(b"echo excluded")
+    (source / "link.sh").symlink_to("excluded.sh")
+    report = tmp_path / "report.xml"
+    resources = "".join(f'<resource type="BINARY" name="/{name}"/>' for name in [*files, "link.sh"])
+    report.write_text(
+        '<rat-report><resource type="STANDARD" name="/source.py">'
+        f'<license approval="true"/></resource>{resources}</rat-report>'
+    )
+    for report_only in (False, True):
+        assert verify._check_rat_report(source, report, report_only) is report_only
+        output = capsys.readouterr().out
+        assert output.count("Missing header:") == len(missing)
+        for name in missing:
+            assert f"Missing header: {name}" in output
+
+    for name in missing:
+        (source / name).write_bytes(b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\n")
+    assert verify._check_rat_report(source, report, False)

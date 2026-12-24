@@ -43,6 +43,7 @@ import argparse
 import glob
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -260,7 +261,34 @@ ROOT = Path(__file__).resolve().parents[1]
 RAT_SHA256 = "fe513ddd10cdc07e965ba430f2c093d8745ff24a0fb54efe0933653752c53301"
 
 
-def _check_rat_report(report: Path, report_only: bool) -> bool:
+# RAT-582: RAT 0.18 classifies scripts as binary and skips header checks.
+_SCRIPT_HEADER = re.compile(
+    rb"(?im)^[ \t]*(?:#|::|@?rem\b)[ \t]*"
+    rb"(?:Licensed to the Apache Software Foundation\b|SPDX-License-Identifier:[ \t]*Apache-2\.0[ \t]*\r?$)"
+)
+
+
+def _check_script_headers(source: Path, root: ET.Element) -> bool:
+    # Limit the fallback to reported files so RAT exclusions still apply.
+    binaries = {
+        item.get("name", "").lstrip("/") for item in root.findall("resource[@type='BINARY']")
+    }
+    valid = True
+    for path in source.rglob("*"):
+        name = path.relative_to(source).as_posix()
+        if name not in binaries or path.is_symlink() or not path.is_file():
+            continue
+        with path.open("rb") as script:
+            header = script.read(4096)
+        if path.suffix.lower() not in (".sh", ".bat") and not header.startswith(b"#!"):
+            continue
+        if not _SCRIPT_HEADER.search(header):
+            print(f"  Missing header: {name}")
+            valid = False
+    return valid
+
+
+def _check_rat_report(source: Path, report: Path, report_only: bool) -> bool:
     """Reject incomplete reports even when diagnostics-only mode was requested."""
     root = ET.parse(report).getroot()
     standard = root.findall("resource[@type='STANDARD']")
@@ -276,7 +304,8 @@ def _check_rat_report(report: Path, report_only: bool) -> bool:
     print(f"{report}: {len(standard)} source files, {len(issues)} unapproved")
     for name in issues:
         print(f"  Unapproved: {name}")
-    return report_only or not issues
+    scripts_valid = _check_script_headers(source, root)
+    return report_only or (not issues and scripts_valid)
 
 
 def _scan_source(source: Path, jar: Path, report: Path, report_only: bool) -> bool:
@@ -302,7 +331,7 @@ def _scan_source(source: Path, jar: Path, report: Path, report_only: bool) -> bo
     log = result.stdout + result.stderr
     if result.returncode or "ERROR:" in log:
         raise ValueError(f"RAT failed for {source.name} (status {result.returncode}): {log}")
-    return _check_rat_report(report, report_only)
+    return _check_rat_report(source, report, report_only)
 
 
 def _check_legal_files(package: Path, read_file, *, wheel: bool = False) -> None:
