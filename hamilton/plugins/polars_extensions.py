@@ -66,8 +66,8 @@ def get_column_polars(df: pl.DataFrame, column_name: str) -> pl.Series:
 @registry.fill_with_scalar.register(pl.DataFrame)
 def fill_with_scalar_polars(df: pl.DataFrame, column_name: str, scalar_value: Any) -> pl.DataFrame:
     if not isinstance(scalar_value, pl.Series):
-        scalar_value = [scalar_value]
-    return df.with_columns(pl.Series(name=column_name, values=scalar_value))
+        scalar_value = pl.lit(scalar_value)
+    return df.with_columns(scalar_value.alias(column_name))
 
 
 register_types()
