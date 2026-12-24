@@ -67,12 +67,45 @@ def test_source_archives_have_legal_files_and_rebuild_inputs(key, required, tmp_
 @pytest.mark.parametrize("key", ["hamilton", "contrib"])
 def test_python_entry_points_ship_their_target_modules(key):
     directory = ROOT / release.PACKAGE_CONFIGS[key]["working_dir"]
+    if key == "contrib" and not (ROOT / ".git").exists() and not directory.exists():
+        pytest.skip("The core source archive excludes Contrib")
     project = tomllib.loads((directory / "pyproject.toml").read_text())
     module = project["tool"]["flit"]["module"]["name"]
     for entry, target in project["project"]["scripts"].items():
         path = target.split(":")[0]
         assert path.startswith(f"{module}."), entry
         assert (directory / path.replace(".", "/")).with_suffix(".py").exists(), entry
+
+
+def test_ui_rebuild_replaces_only_staged_assets(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    backend = tmp_path / "ui/backend"
+    assets = backend / "server/build"
+    assets.mkdir(parents=True)
+    (backend / "hamilton_ui").symlink_to("server", target_is_directory=True)
+    (backend / "pyproject.toml").touch()
+    (assets / "stale.js").write_text("original")
+    (tmp_path / "ui/frontend").mkdir()
+
+    def run(command, *, cwd=None, **kwargs):
+        if command == ["npm", "run", "build"]:
+            (cwd / "build").mkdir()
+            (cwd / "build/index.html").write_text("fresh")
+        elif command[0] == "flit":
+            dist = cwd / "dist"
+            dist.mkdir(exist_ok=True)
+            if command[-1] == "sdist":
+                (dist / "apache_hamilton_ui-1.2.3.tar.gz").touch()
+            else:
+                staged = cwd / "hamilton_ui/build"
+                assert (staged / "index.html").read_text() == "fresh"
+                assert not (staged / "stale.js").exists()
+                (dist / "apache_hamilton_ui-1.2.3-py3-none-any.whl").touch()
+
+    monkeypatch.setattr(subprocess, "run", run)
+    release.create_release_artifacts(release.PACKAGE_CONFIGS["ui"], "1.2.3", rebuild=True)
+    assert (assets / "stale.js").read_text() == "original"
+    assert not (assets / "index.html").exists()
 
 
 def test_rebuild_replaces_stale_artifacts_without_git_signing_or_svn(tmp_path, monkeypatch):
