@@ -17,27 +17,26 @@
      under the License.
 -->
 
-# Policy on source versus distribution
+# What goes to SVN and PyPI
 
-Apache Hamilton is an apache-incubating project. As such, we intend to follow all Apache guidelines to
-both the spirit and (when applicable) the letter.
+Vote on the **official Apache source archive**, the file ending in
+`-incubating-src.tar.gz`. The other tarball is the Python source distribution
+(sdist). For example, a core release produces these three files.
 
-That said, there is occasional ambiguity. Thus we aim to clarify with a reasonable and consistently maintained
-approach. The question that we found most ambiguous when determining our release process is:
-1. What counts as source code, and should thus be included in the "sdist" (the source-only distribution)
-2. What should be included in the build?
+| Artifact | Filename | Destination |
+| --- | --- | --- |
+| Official Apache source for voting and rebuilding | `apache-hamilton-1.90.0-incubating-src.tar.gz` | Apache SVN |
+| Python source distribution (sdist) | `apache_hamilton-1.90.0.tar.gz` | Apache SVN and PyPI |
+| Python wheel | `apache_hamilton-1.90.0-py3-none-any.whl` | Apache SVN and PyPI |
 
-Specifically, we set the following guidelines:
-
-| | source (to vote on) -- tar.gz | sdist -- source used to build | whl file | Reasoning |
-|---|---|---|---|---|
-| Build Scripts | Y | Y | N | Included in tar.gz and sdist as they are needed to reproduce the build, but not in the whl. These are only meant to be consumed by developers/pod members. |
-| Library Source code | Y | Y | Y | Core library source code is included in all three distributions: tar.gz, sdist, and whl. |
-| Tests (unit + plugin) | Y | Y | N | We expect users/PMC to download the source distribution, build from source, run the tests, and validate. Thus we include in the tar.gz and sdist, but not in the whl. |
-| READMEs | Y | Y | Y | Standard project metadata files (README.md, LICENSE, NOTICE, DISCLAIMER) are included in all three distributions. |
-| Documentation | Y | N | N | Documentation source is included in the tar.gz for voters to review, but not in the sdist or whl as it is not needed for building or using the package. |
-| Representative Examples | Y | Y | N | A curated set of examples are included in tar.gz and sdist so voters can verify Hamilton works end-to-end. Not in the whl as they serve as documentation/verification only. |
-| Other Examples | Y | N | N | These are included in the tar.gz for voters to review but not included in the sdist or whl. |
+The PPMC and mentors agreed to retain both Python convenience distributions
+on SVN so reviewers can compare them with the exact files published on PyPI.
+Keep their filenames and bytes unchanged. [PEP 625](https://peps.python.org/pep-0625/)
+defines the sdist filename and [PEP 427](https://peps.python.org/pep-0427/)
+defines the wheel filename. Neither format allows an extra `-incubating`
+suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
+`incubating` in the release version. Only the official Apache archive carries
+that label.
 
 # Packages
 
@@ -166,7 +165,7 @@ For a package other than `hamilton`, the release script wrote its artifacts to `
 
 ```bash
 PACKAGE_UNDERSCORE=$(echo ${PACKAGE} | tr '-' '_')
-uv run twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE}-${VERSION}-incubating-src.tar.gz
+uv run twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
 ```
 
 #### 3. Build and upload the redirect package
@@ -282,10 +281,12 @@ export VERSION=1.90.0  # adjust to the version being voted on
 export RC=0
 export PACKAGE=apache-hamilton  # or apache-hamilton-sdk, etc.
 
-# Derived names (dashes for tarball, underscores for wheel)
+# The two Python distributions use the normalized package name.
+export PYTHON_NAME=$(echo "$PACKAGE" | tr '-' '_')
 export SRC_TAR=${PACKAGE}-${VERSION}-incubating-src.tar.gz
-export WHEEL_NAME=$(echo ${PACKAGE} | tr '-' '_')-${VERSION}-py3-none-any.whl
-export EXTRACTED_DIR=$(echo ${PACKAGE} | tr '-' '_')-${VERSION}
+export SDIST=${PYTHON_NAME}-${VERSION}.tar.gz
+export WHEEL_NAME=${PYTHON_NAME}-${VERSION}-py3-none-any.whl
+export EXTRACTED_DIR=${SRC_TAR%.tar.gz}
 
 # Download all artifacts from SVN
 svn export https://dist.apache.org/repos/dist/dev/incubator/hamilton/${PACKAGE}/${VERSION}-RC${RC}/ hamilton-rc${RC}
@@ -320,6 +321,7 @@ The script looks for artifacts in a `dist/` directory by default, so first copy 
 # Copy artifacts into dist/ so the verification script can find them
 mkdir -p dist
 cp ../${SRC_TAR}* dist/
+cp ../${SDIST}* dist/
 cp ../${WHEEL_NAME}* dist/
 
 # Verify everything (signatures + checksums + license headers)
@@ -340,6 +342,7 @@ uv run python scripts/verify_apache_artifacts.py twine-check
 
 # Inspect artifact contents
 uv run python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
+uv run python scripts/verify_apache_artifacts.py list-contents dist/${SDIST}
 uv run python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
 ```
 
@@ -403,12 +406,14 @@ If you prefer to verify signatures and checksums manually instead of using the v
 
 # Verify GPG signatures
 gpg --verify ${SRC_TAR}.asc ${SRC_TAR}
+gpg --verify ${SDIST}.asc ${SDIST}
 gpg --verify ${WHEEL_NAME}.asc ${WHEEL_NAME}
 
 # Verify SHA512 checksums
 # Note: the .sha512 files contain only the raw hash (no filename),
 # so `shasum -c` won't work. Compare hashes manually instead:
 echo "$(cat ${SRC_TAR}.sha512)  ${SRC_TAR}" | shasum -a 512 -c -
+echo "$(cat ${SDIST}.sha512)  ${SDIST}" | shasum -a 512 -c -
 echo "$(cat ${WHEEL_NAME}.sha512)  ${WHEEL_NAME}" | shasum -a 512 -c -
 ```
 
