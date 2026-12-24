@@ -101,7 +101,7 @@ build the wheel:
 ```bash
 # 1. build the frontend (from ui/frontend)
 cd ../frontend
-npm install
+npm ci
 npm run build
 npm run licenses     # generates build/THIRD-PARTY-LICENSES.txt
 
@@ -112,7 +112,7 @@ cp -r build ../backend/hamilton_ui/build
 # 3. build the wheel (from ui/backend)
 cd ../backend
 flit build --no-use-vcs --format wheel
-# artifact is written to dist/
+python3 ../frontend/check_licenses.py --wheel dist/apache_hamilton_ui-*.whl
 ```
 
 The release script `scripts/apache_release_helper.py --package ui` performs all

@@ -29,3 +29,26 @@ under the License.
 
 To generate the code for the typescript backend client, run : `npx @rtk-query/codegen-openapi openapi-config.json` from
 the `frontend` directory, while the backend is running on localhost:8000.
+
+## Reviewing bundled licenses
+
+From `ui/frontend`, run `npm ci`, `npm run build`, then `npm run licenses`.
+Python 3.11 or later is required. The last command checks the committed
+`bundle-licenses.json` and writes `build/THIRD-PARTY-LICENSES.txt` for the wheel.
+Run `python3 check_licenses.py --wheel PATH` with the same npm installation
+to verify the wheel using its own source maps and attribution file.
+
+The inventory covers every emitted JavaScript source map, the generated
+Rolldown runtime, Vite stylesheet inputs, Tailwind plugins, react-icons
+families and hashes of standalone assets. The npm package for
+`@uiw/react-json-view` omits its [upstream MIT text](https://github.com/uiwjs/react-json-view/blob/main/LICENSE),
+so we include that version's attribution in `uiw-license.txt`.
+
+When the check flags drift, run `npm run licenses -- --update` locally.
+Inspect the inventory diff and generated attribution file before committing.
+Review additions against the [ASF licensing guidelines](https://www.apache.org/legal/resolved.html),
+including upstream NOTICE obligations and individual icon family terms.
+Check embedded images, fonts, CSS and other inline assets manually. Verify
+provenance and add required attributions for new static assets before approving
+their hashes. Unknown package licenses and missing texts require an explicit
+decision in the checker. Updating the snapshot alone does not approve a license.
