@@ -132,3 +132,89 @@ def test_failed_build_keeps_previous_artifacts(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="build failed"):
         release.create_release_artifacts(release.PACKAGE_CONFIGS["hamilton"], "1.2.3", rebuild=True)
     assert previous.read_bytes() == b"previous"
+
+
+@pytest.fixture
+def release_cli(tmp_path, monkeypatch):
+    """Exercise real local Git tags in a disposable repo, with no network or GPG."""
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "--allow-empty",
+            "-qm",
+            "source",
+        ],
+        check=True,
+    )
+    events = []
+    monkeypatch.setattr(release, "get_version_from_file", lambda config: "1.2.3")
+    monkeypatch.setattr(release.shutil, "which", lambda tool: tool)
+
+    def build(config, version, *, sign, rebuild):
+        events.append("signed" if sign else "unsigned")
+        return ["package.whl"]
+
+    def upload(name, version, rc, artifacts, apache_id):
+        assert apache_id == "tester"
+        events.append("upload")
+        return "svn-url"
+
+    monkeypatch.setattr(release, "create_release_artifacts", build)
+    monkeypatch.setattr(release, "svn_upload", upload)
+    monkeypatch.setattr(release, "generate_email_template", lambda *args: events.append("email"))
+    return events
+
+
+CLI = ["--package", "hamilton", "1.2.3", "0"]
+TAG = "apache-hamilton-v1.2.3-incubating-RC0"
+
+
+@pytest.mark.parametrize(
+    ("flags", "events", "tags"),
+    [
+        ([], ["unsigned"], []),
+        (["tester"], ["unsigned"], []),
+        (["--sign"], ["signed"], []),
+        (["--tag"], ["unsigned"], [TAG]),
+        (["--sign", "--tag"], ["signed"], [TAG]),
+        (["tester", "--sign", "--tag", "--upload"], ["signed", "upload", "email"], [TAG]),
+    ],
+)
+def test_release_steps_are_opt_in(release_cli, flags, events, tags):
+    release.main(CLI + flags)
+    assert release_cli == events
+    assert subprocess.check_output(["git", "tag"], text=True).splitlines() == tags
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["tester", "--upload"],
+        ["--sign", "--upload"],
+        ["tester", "--sign", "--upload"],
+        ["--rebuild", "--sign"],
+        ["--rebuild", "--tag"],
+        ["tester", "--rebuild", "--sign", "--tag", "--upload"],
+        ["tester", "--sign", "--tag", "--upl"],
+    ],
+)
+def test_invalid_release_steps_fail_before_build(release_cli, flags):
+    with pytest.raises(SystemExit) as exc:
+        release.main(CLI + flags)
+    assert exc.value.code
+    assert not release_cli
+    assert not subprocess.check_output(["git", "tag"])
+
+
+def test_upload_can_reuse_local_tag(release_cli):
+    release.main(CLI + ["--tag"])
+    release.main(CLI + ["tester", "--sign", "--upload"])
+    assert release_cli == ["unsigned", "signed", "upload", "email"]

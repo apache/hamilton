@@ -111,32 +111,22 @@ export PACKAGE_KEY=hamilton  # one of: hamilton, sdk, lsp, contrib, ui
 export APACHE_ID=your_apache_id
 ```
 
-The main release script is `scripts/apache_release_helper.py`:
+By default the helper builds the official Apache source, sdist and wheel in
+the package's `dist/` directory. It does not sign, create a tag or upload.
 
 ```bash
-uv run python scripts/apache_release_helper.py \
-    --package ${PACKAGE_KEY} ${VERSION} ${RC} ${APACHE_ID}
+uv run python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
 ```
 
-The script will:
-1. Check prerequisites (`flit`, `gpg`, `svn`)
-2. Validate the version in the source matches the version you specified
-3. Create a git tag (e.g., `apache-hamilton-v${VERSION}-incubating-RC${RC}`)
-4. Build the sdist (`.tar.gz`) and wheel (`.whl`) using `flit build --no-use-vcs`
-5. Validate the wheel with `twine check`
-6. Sign all artifacts with GPG and generate SHA512 checksums
-7. Upload to Apache SVN dist/dev
-8. Print a vote email template
+Each invocation builds fresh artifacts. Add `--sign` for GPG signatures and
+SHA512 checksums, `--tag` to create the local RC tag, or both to rehearse
+locally. The helper never pushes a Git tag. An existing tag must match HEAD.
 
-Output lands in the `dist/` directory under the package's working directory.
-
-### Dry Run
-
-To build and sign artifacts without uploading to SVN or creating a git tag:
+Only after local verification, explicitly stage the signed candidate on SVN.
+This requires `--sign`, an Apache ID and either the matching tag or `--tag`.
 
 ```bash
-uv run python scripts/apache_release_helper.py \
-    --package ${PACKAGE_KEY} ${VERSION} ${RC} ${APACHE_ID} --no-sign
+uv run python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
 ```
 
 ### After the Vote Passes
