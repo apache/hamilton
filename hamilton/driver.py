@@ -206,35 +206,46 @@ class TaskBasedGraphExecutor(GraphExecutor):
             return
 
         overridden = overrides or {}
-        expanders = [
-            current.name
-            for current in all_nodes
-            if current.node_role == node.NodeType.EXPAND and current.name not in overridden
-        ]
-        if not expanders:
+        if not any(n.node_role == node.NodeType.EXPAND for n in all_nodes):
             return
 
-        mapped, _ = function_graph.directional_dfs_traverse(
-            lambda current: [
-                dependent
-                for dependent in current.depended_on_by
-                if dependent in all_nodes
-                and dependent.name not in overridden
-                and dependent.node_role != node.NodeType.COLLECT
-            ],
-            expanders,
-        )
-        mapped_names = {current.name for current in mapped} - set(expanders)
+        # A post-Collect node can also consume the full list from the same expander.
+        active: dict[node.Node, set[str]] = {}
+        collected: dict[node.Node, set[str]] = {}
+        for current in graph_functions.topologically_sort_nodes(list(all_nodes)):
+            if current.name in overridden:
+                continue
+            if current.node_role == node.NodeType.EXPAND:
+                active[current] = {current.name}
+                continue
+            sources: set[str] = set()
+            completed: set[str] = set()
+            for dep in current.dependencies:
+                completed.update(collected.get(dep, ()))
+            for dep in current.dependencies:
+                if dep.node_role == node.NodeType.EXPAND and dep.name in completed:
+                    continue
+                sources.update(active.get(dep, ()))
+            if current.node_role == node.NodeType.COLLECT:
+                completed.update(sources)
+            elif sources:
+                active[current] = sources
+            if completed:
+                collected[current] = completed
+
+        mapped_names = {n.name for n in active if n.node_role != node.NodeType.EXPAND}
         mapped_outputs = list(dict.fromkeys(name for name in final_vars if name in mapped_names))
         if not mapped_outputs:
             return
 
         output = function_graph.nodes[mapped_outputs[0]]
-        is_saver = output.tags.get("hamilton.data_saver")
-        if is_saver:
-            dependency = next(dep for dep in output.dependencies if dep in mapped)
+        data_name = output.tags.get("hamilton.materializer.data")
+        if data_name:
+            dependency = function_graph.nodes[data_name]
+            if dependency not in active:
+                dependency = next(dep for dep in output.dependencies if dep in active)
             if dependency.tags.get("hamilton.materializer") == output.name:
-                dependency = next(dep for dep in dependency.dependencies if dep in mapped)
+                dependency = next(dep for dep in dependency.dependencies if dep in active)
             first = dependency.name
             problem = (
                 f"Materializer {output.name!r} cannot save mapped dependency {first!r} directly."
@@ -244,7 +255,7 @@ class TaskBasedGraphExecutor(GraphExecutor):
             direct = [
                 name
                 for name in mapped_outputs
-                if not function_graph.nodes[name].tags.get("hamilton.data_saver")
+                if not function_graph.nodes[name].tags.get("hamilton.materializer.data")
             ]
             problem = (
                 "Mapped outputs inside a Parallelizable block cannot be requested directly. "
@@ -254,7 +265,7 @@ class TaskBasedGraphExecutor(GraphExecutor):
         collectors = self._collect_outputs(function_graph, first, overridden)
         if len(collectors) == 1:
             collector = collectors[0]
-            if is_saver:
+            if data_name:
                 recovery = f"use Collect output {collector!r} as the materializer dependency"
             else:
                 action = "keep" if collector in final_vars else "request"

@@ -278,12 +278,11 @@ class MaterializerFactory:
             out.append(join_node)
             save_dep = join_node
 
-        out.append(
-            # We can reuse the functionality in the save_to decorator
-            SaveToDecorator(self.savers, self.id, **self.data_saver_kwargs).create_saver_node(
-                save_dep, {}, save_dep.callable
-            )
+        saver = SaveToDecorator(self.savers, self.id, **self.data_saver_kwargs).create_saver_node(
+            save_dep, {}, save_dep.callable
         )
+        saver.add_tag("hamilton.materializer.data", save_dep.name)
+        out.append(saver)
         return out
 
 

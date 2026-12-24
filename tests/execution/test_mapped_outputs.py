@@ -22,6 +22,7 @@ import pytest
 from hamilton import ad_hoc_utils, base, driver
 from hamilton.execution.executors import SynchronousLocalTaskExecutor
 from hamilton.execution.grouping import GroupByRepeatableBlocks, GroupNodesIndividually
+from hamilton.function_modifiers import save_to, source
 from hamilton.htypes import Collect
 from hamilton.io.materialization import to
 from hamilton.lifecycle.base import BasePreNodeExecute
@@ -198,3 +199,36 @@ def test_multiple_collectors_are_listed_as_alternatives():
     with pytest.raises(ValueError, match="choose one Collect output from 'maximum', 'summed'"):
         dr.execute(["double"], inputs={"iterations": 3})
     assert not flow._fn_call_counter
+
+
+def test_post_collect_output_can_also_use_expanded_items():
+    def summary(number_to_repeat: int, summed: int) -> tuple:
+        return number_to_repeat, summed
+
+    dr = build(flow, ad_hoc_utils.create_temporary_module(summary))
+    inputs = {"iterations": 3}
+    dr.validate_execution(["summary"], inputs=inputs)
+    assert dr.execute(["summary"], inputs=inputs) == {"summary": ([0, 1, 2], 3)}
+    assert flow._fn_call_counter["double"] == 3
+
+
+def test_decorated_saver_collects_metadata_with_a_mapped_path(tmp_path):
+    def filename(double: int) -> str:
+        return str(tmp_path / f"{double}.json")
+
+    @save_to.json(path=source("filename"), output_name_="save_record")
+    def record(double: int) -> dict:
+        return {"value": double}
+
+    def saved_count(save_record: Collect[dict]) -> int:
+        return len(list(save_record))
+
+    dr = build(flow, ad_hoc_utils.create_temporary_module(filename, record, saved_count))
+    inputs = {"iterations": 2}
+    with pytest.raises(
+        ValueError, match="Remove 'save_record'.*request Collect output 'saved_count'"
+    ):
+        dr.execute(["save_record"], inputs=inputs)
+    assert not flow._fn_call_counter
+    assert dr.execute(["saved_count"], inputs=inputs) == {"saved_count": 2}
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["0.json", "2.json"]
