@@ -58,7 +58,7 @@ issues = "https://github.com/apache/hamilton/issues"
 source = "https://github.com/apache/hamilton/tree/main/contrib"
 
 [project.scripts]
-init-dataflow = "hamilton.contribute:initialize"
+init-dataflow = "hamilton.contrib.contribute:initialize"
 
 [tool.flit.module]
 name = "hamilton.contrib"
