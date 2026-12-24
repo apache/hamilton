@@ -1,48 +1,49 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Full review
+# Review a Hamilton PR
 
-Read each changed text file in full at the pinned head (base for deletions).
-Check callers, tests and relevant ADRs. Report any gaps in file coverage.
-Apply [contracts](../shared/contracts.md) and, within the execution boundary,
-[verification](../shared/verify.md).
+## What changed for users?
+
+Read each changed text file at the pinned head in full (base for deletions).
+Trace callers with the [compatibility checks](../shared/contracts.md).
+For a bug fix, look for other paths to the same failure. Follow the
+[execution rules](safety.md) for focused tests or CI evidence.
 
 Match reviews, issue comments, inline replies and thread resolutions by ID
-and revision. Automatically include the [re-review checks](re-review.md) if
-any contain substantive review feedback or a supplied prior review matches
-this repository and PR. Include resolved threads and unchanged heads. Ignore
-routine status notices. If discussion is incomplete, report the gap and
-continue with the available evidence. Never ask the user to select a mode.
+and revision. If any contain substantive feedback or a supplied report matches
+this PR, [verify prior concerns](re-review.md) automatically, even on an
+unchanged head. Ignore routine notices. Flag incomplete discussion or files.
 
-Save a private Markdown report named pr-NUMBER.md in the attempt directory.
+## Which findings belong in the review?
 
-- Include title, author, canonical URL, revisions, refreshed CI assessment and
-  discussion status. Record contract changes and roadmap impact. Report findings
-  or gaps for vendor neutrality, style, architecture and placement, test coverage,
-  test conciseness, and documentation and examples. Check for vendor lock-in,
-  redundant mocks and assertions, and inaccurate public docstrings.
-- List tests and outcomes, Ruff lint and formatting results, import or dependency
-  issues, skipped checks and next steps.
-- **Ready to merge** requires sufficient evidence and no blockers. **Needs a few
-  items** covers localized corrections. **Needs significant work** covers
-  fundamental design, correctness or coverage problems. Withhold readiness
-  when evidence is insufficient and say what would resolve it.
-- Include a copyable summary and separate inline drafts as described below.
+Group findings by cause. Check each against the PR description, commits,
+linked changes and discussion. Drop disproven claims and avoid repeating
+existing comments. Keep unresolved blockers in the verdict. Focus new
+comments on problems the PR introduces or exposes.
 
-Return the verdict, separate CI decision, up to three most consequential
-findings and a link to the saved report. Flag any failure to save.
+Ask a nonblocking question if concrete evidence suggests a simpler way to
+meet the need. For example, if a new core option duplicates a plugin hook,
+point to the hook and ask which caller it cannot serve. Skip questions
+already answered. Keep independent defects visible.
 
-When actionable feedback suggests a reusable check missing from the skills,
-end the private summary with one sentence naming the candidate lesson and
-asking whether to run `learn <PR>` for this PR. If the feedback is still open,
-offer to evaluate it once resolved. Skip one-off or already covered points.
-Keep the offer out of GitHub drafts. Run [Learn](learn.md) only on request.
-Accepting the offer authorizes evaluation only. Any edit still requires
-maintainer approval of the exact diff.
+## What should the maintainer decide?
 
-## GitHub review drafts
+Save `pr-NUMBER.md` privately with title, author, URL, revisions, refreshed
+CI advice, discussion status, roadmap impact and a separate merge verdict.
+Refresh the [CI assessment](safety.md) just before reporting.
 
-Keep drafts in the private report. Begin the summary with these lines.
+| Verdict | When to use it |
+| --- | --- |
+| **Ready to merge** | Adequate evidence and no blockers |
+| **Needs a few items** | Localized fixes |
+| **Needs significant work** | Fundamental design, correctness or coverage issues |
+
+Withhold readiness when evidence is missing. Say what would settle it.
+
+## Draft one copyable review in the report
+
+Keep private inputs, local paths, CI approval advice and inline drafts outside
+the body. Start with the following attribution.
 
 ```markdown
 <LLM model + exact versions> was used in reviewing the PR and drafting this response, reviewed by <handle> before posting.
@@ -50,31 +51,62 @@ Keep drafts in the private report. Begin the summary with these lines.
 ---
 ```
 
-Use verified model names and exact versions for review and drafting, and the
-human reviewer's GitHub @handle. Leave unknown fields as visible placeholders
-and flag them outside the draft. The reviewer must read the draft and confirm
-the attribution before posting.
+Use verified model versions and the human reviewer's GitHub @handle. Leave
+unknowns visible in pending drafts and flag them privately. Human review
+and confirmation of attribution are required before public submission.
 
-Thank the contributor for opening the PR and name what it improves. On a
-re-review, acknowledge fixes verified since the last round. State what must
-change before merging and why, including regressions or unsafe breaking changes.
-Keep blockers visible above the fold. If none remain, say so and flag any
-verification gaps. Mark nits, style requests and suggestions as optional.
-Ask politely or propose a follow-up PR.
+Thank the contributor and name the improvement or verified fixes. Explain
+remaining blockers and why they matter, or say none remain. Call out gaps.
+Mark suggestions and nits optional.
 
-Put supporting detail, when present, in a single collapsible block.
+Include one expandable block even for clean reviews and follow-ups. Provide
+enough public evidence to reproduce every finding, including inline ones.
+Adapt headings and omit empty sections.
 
 ```markdown
 <details>
 <summary><h3>Detailed Review</h3></summary>
 
-[Evidence, reproductions, test results and limits]
+### Findings and evidence
+
+[Affected caller, source links, reproduction, base versus head, consequence,
+fix and regression test. Include useful examples or comparison tables.]
+
+### Scope and compatibility
+
+[Prior concerns and current evidence. Findings or gaps for compatibility,
+vendor neutrality, placement, style, test coverage and conciseness, docs
+and examples.]
+
+### Verification and limits
+
+[Revision, environment, commands, test counts, Ruff lint and formatting,
+imports, missing dependencies, baseline differences, CI coverage and skips.]
 
 </details>
 ```
 
-For each requested change, draft an inline comment on the current file and
-diff line or range. Label it blocking, suggestion or nit. Explain the effect
-and always suggest a concrete edit. Use a GitHub `suggestion` block for a
-safe, exact replacement. For broader fixes, describe the edit and how to
-verify it. If no valid anchor exists, flag the gap and draft a file comment.
+Draft one comment per requested change on the current diff line or range.
+Label it blocking, suggestion or nit. Explain the consequence and smallest fix.
+Use a GitHub `suggestion` block for a safe exact edit. Otherwise describe
+the change and how to verify it. Flag missing anchors and draft a file comment.
+
+## Handoff
+
+Return the verdict, separate CI decision, up to three most consequential
+findings and a link to the saved report. Flag any failure to save.
+
+For every review, including clean reviews and follow-ups, honor the user's
+posting preference for that PR.
+
+- Explicit request or acceptance of the offer below — [create the pending
+  review](pending.md) without asking again. Report the result in the reply.
+- Explicit local-only request — keep the draft local.
+- Otherwise always ask “Would you like me to create a pending GitHub review
+  for #NUMBER with this body and any inline comments?”
+
+Separately, when actionable feedback suggests a reusable check missing from
+the skills, name the candidate lesson privately and offer `learn <PR>` once
+resolved. Skip one-off or already covered points. Keep the offers independent.
+Run [Learn](learn.md) only on request. Any edit requires maintainer approval
+of the exact diff.

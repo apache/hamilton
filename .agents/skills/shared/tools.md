@@ -1,20 +1,22 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Static tracing
+# Trace a Python change
 
-Use installed, trusted versions offline on sanitized plain source copies in
-scratch. Exclude credentials, configs, symlinks and private inputs. Check CLI
-help and record version, exact source revision and files covered.
+On both revisions follow definitions, exports, imports, wrappers and consumers.
+Search for string dispatch and registrations that a call graph can miss.
+Compare signatures, defaults, annotations and behavior.
 
-- Across modules use Graphify. From a fresh source copy run `graphify update . --no-cluster`
-  for local AST extraction and `graphify explain SYMBOL --all`. Rebuild a stale
-  or unverified graph. Search for string dispatch and registrations even if no
-  edge appears.
-- For affected Python APIs compare `griffe dump -X -s SOURCE MODULE` on both
-  revisions with inspection disabled. Compare parameters, defaults, exports
-  and annotations. A stable signature says nothing about stored values.
+## Optional cross-checks
 
-Confirm each lead in source and behavior. If unsafe, unavailable or incomplete,
-record the gap and search definitions, imports, strings, wrappers and consumers
-directly. Compare both versions and use focused tests where allowed. Never
-install tools into Hamilton or enable remote analysis.
+Use these tools when already available and safe. Run trusted versions offline
+on fresh, sanitized plain source copies without configs, symlinks, credentials
+or private inputs. Check CLI help and record version, revision and coverage.
+
+- For cross-module calls, use Graphify's local AST extraction with
+  `graphify update . --no-cluster` and `graphify explain SYMBOL --all`.
+- For API changes, compare `griffe dump -X -s SOURCE MODULE` on both revisions
+  with runtime inspection disabled.
+
+Verify leads in source and focused tests where allowed. If a tool is missing,
+unsafe or incomplete, continue manually and report any gaps. Never install
+tools into Hamilton or enable remote analysis.

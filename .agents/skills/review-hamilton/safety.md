@@ -2,43 +2,50 @@
 
 # May the maintainer approve this run?
 
-1. From the trusted root run `python -I dev_tools/skills/collect.py pr NUMBER`.
-   Add `--discussion` for full review. Save the snapshot privately. On failure
-   retain available evidence, mark gaps and retry with read access. Never
-   checkout, install, import, build or test the candidate during inspection.
-2. Pin apache/hamilton, PR, target ref, base and head SHAs. Match the actual
-   Actions run, event, workflow revision, triggering actor, attempt and tested
-   commit (including synthetic merge parents) to that PR. Inspect the PR's
-   checks and Actions details directly for **explicit** awaiting-approval
-   evidence. The helper filters pull_request runs by head and may miss events
-   or include another PR. Check other events and external providers separately.
-3. Compare the merge base to the head using pinned Git objects or read-only
-   GitHub tree and blob data. Reconcile every old and new path, mode, blob,
-   hunk and count with the inventory and inspect the actual merge result.
-   Account for renames, deletions, binaries, truncated pages, submodules and
-   generated inputs. Resolve every collector gap independently or keep it open.
-4. Trace changed inputs through applicable base and proposed workflows,
-   reusable actions, build and install scripts, dependencies, hooks, tests,
-   fixtures, docs generators and examples. Inspect permission defaults and
-   overrides, token and secret exposure, runner persistence, network, caches,
-   artifacts and follow-on jobs. Cite concrete effects even outside workflow files.
-5. Immediately before each verdict repeat collection and refresh the actual
-   run and approval state. Discard stale conclusions on any relevant change
-   and restart inspection. If refresh fails, state the last observed revision.
+## Inspect without executing
 
-Give the identity, pending state, execution evidence, gaps and next step per run.
-**Unsafe** for concrete danger even with gaps. Otherwise **hold** for uncertainty,
-including ambiguous identity or pending state. **Safe to approve** only for an
-explicitly pending current run with complete inspection and no identified risk.
-If confirmed none pending say **no approval pending** separately. That says
-nothing about safety. For safety only return now.
+1. Run `python -I dev_tools/skills/collect.py pr NUMBER` from the trusted root
+   or use the [read-only fallback](../shared/index.md). Include `--discussion`
+   for a full review. Save the snapshot privately. Never check out, install,
+   import, build or test the candidate during this assessment.
+2. Match the apache/hamilton PR, target branch, base and head commits to the
+   actual run, event, workflow revision, actor, attempt and tested commit.
+   Verify synthetic merge parents. Inspect checks and run details for explicit
+   approval waits. The collector filters pull_request runs by head, which can
+   include another PR or miss other events and external providers.
+3. Compare merge base to head using pinned Git objects or read-only trees and
+   blobs. Reconcile old and new paths, modes, blobs, hunks and counts. Inspect
+   the actual merge result. Account for renames, deletions, binaries, truncated
+   pages, submodules and generated inputs. Resolve gaps or keep them visible.
+4. Trace changed inputs through base and proposed workflows, reusable actions,
+   builds, dependencies, hooks, fixtures, tests, docs generators and examples.
+   Check permissions, tokens, secrets, runner persistence, network, caches,
+   artifacts and downstream jobs. Explain what could execute and with what access.
 
-## Full review execution boundary
+## Decide for each run
 
-Independently assess the exact local commands and transitive inputs as well.
-Run only after a favorable execution risk assessment and only in a disposable
-sandbox that enforces no credentials or host sockets, no writes outside scratch,
-no uncontrolled network, and limited resources. Use preloaded dependencies.
-A worktree alone is insufficient. Without these guarantees, or with unresolved
-execution risk, continue statically and identify missing verification. Never
-run candidate tools on the host, even to discover tests.
+Immediately before reporting, refresh the snapshot, run and approval state.
+Restart on relevant changes. On refresh failure give the last observed revision.
+Report the run identity, pending state, evidence, gaps and next action.
+
+| Evidence | Advice |
+| --- | --- |
+| Concrete danger, even with other gaps | **Unsafe** |
+| Uncertain identity, approval state or execution risk, or incomplete inspection | **Hold** |
+| Explicitly pending, current, fully inspected and no identified risk | **Safe to approve** |
+
+If confirmed, report **no approval pending** separately. It says nothing about
+safety. Stop here for `ci-only`.
+
+## Running tests during a full review
+
+Independently assess the local commands and everything they load. Look for an
+available disposable environment with preloaded dependencies, no credentials
+or host sockets, scratch-only writes, controlled network and resource limits.
+A worktree or virtual environment alone cannot enforce these limits.
+
+When the commands are safe and isolation is verified, run the
+[focused checks](../shared/verify.md). Otherwise, keep candidate code off the
+host, including test discovery. Inspect existing CI job logs for the exact
+revision and relevant tests. Report what CI covered, why local checks could
+not run and the exact commands still needed. A green rollup alone is insufficient.

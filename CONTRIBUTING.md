@@ -30,9 +30,18 @@ Codex and Copilot discover the skills in `.agents/skills/`. Claude Code exposes
 `/author-hamilton` and `/review-hamilton` through Markdown links in `.claude/skills/`.
 Edit the shared instructions in `.agents/skills/`. No symlinks are required.
 
-Use `review-hamilton 1751` for both initial and follow-up reviews. The skill
-automatically checks earlier feedback against the current code. For CI safety
-alone, use `review-hamilton ci-only 1751`.
+Try `author-hamilton plan <change>` for a design or `author-hamilton self-review`
+for an existing diff. Use `review-hamilton <PR>` for initial and follow-up reviews.
+The skill checks earlier feedback against the current code and offers to create
+a pending GitHub review. Ask for `review-hamilton <PR> and create a pending review`
+to save the draft on GitHub directly. You control submission.
+For CI safety alone, use `review-hamilton ci-only <PR>`.
+
+Read-only GitHub access is enough to inspect a PR. The optional collector uses
+the project's Python environment and authenticated `gh`. Graphify and Griffe
+are optional. Local PR tests require isolation. When unavailable, the reviewer
+reports relevant CI results and which checks still need to run.
+
 Run `python -m pytest dev_tools/skills` for the helper and evaluation tests.
 See [blind replay instructions](dev_tools/skills/evaluation/README.md) when changing guidance.
 
