@@ -28,5 +28,9 @@ jobs:
     - run: npm run lint-fix
     - run: npm run format
     - run: npm run build
-    - run: python3 -m unittest test_check_licenses
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - run: python -m pip install pytest
+    - run: python -m pytest -q test_check_licenses.py
     - run: npm run licenses
