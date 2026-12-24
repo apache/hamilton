@@ -33,19 +33,24 @@ Release core first if a subpackage depends on a new core version.
 
 ## What goes to SVN and PyPI
 
-The **official Apache release** is the source tarball. The PPMC and mentors
-agreed to retain the two Python convenience distributions alongside it on SVN
-for governance and comparison with PyPI. Only the Apache source filename uses
-`incubating`. Keep the Python filenames and bytes unchanged for PyPI, following
-the [sdist](https://packaging.python.org/en/latest/specifications/source-distribution-format/)
-and [wheel](https://packaging.python.org/en/latest/specifications/binary-distribution-format/)
-specifications.
+Vote on the **official Apache source archive**, the file ending in
+`-incubating-src.tar.gz`. The other tarball is the Python source distribution
+(sdist). For example, a core release produces these three files.
 
-| Example for core | Contents | Destination |
+| Artifact | Filename | Destination |
 | --- | --- | --- |
-| `apache-hamilton-1.90.0-incubating-src.tar.gz` | Committed package sources, tests, build and verification scripts and other inputs | Apache SVN |
-| `apache_hamilton-1.90.0.tar.gz` | Flit source distribution for Python packaging | SVN and PyPI |
-| `apache_hamilton-1.90.0-py3-none-any.whl` | Installable Python package | SVN and PyPI |
+| Official Apache source for voting and rebuilding | `apache-hamilton-1.90.0-incubating-src.tar.gz` | Apache SVN |
+| Python source distribution (sdist) | `apache_hamilton-1.90.0.tar.gz` | Apache SVN and PyPI |
+| Python wheel | `apache_hamilton-1.90.0-py3-none-any.whl` | Apache SVN and PyPI |
+
+The PPMC and mentors agreed to retain both Python convenience distributions
+on SVN so reviewers can compare them with the exact files published on PyPI.
+Keep their filenames and bytes unchanged. [PEP 625](https://peps.python.org/pep-0625/)
+defines the sdist filename and [PEP 427](https://peps.python.org/pep-0427/)
+defines the wheel filename. Neither format allows an extra `-incubating`
+suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
+`incubating` in the release version. Only the official Apache archive carries
+that label.
 
 Each of the three files has a detached `.asc` signature and a `.sha512` file
 on SVN. The Python distributions reuse the version in the project metadata.
