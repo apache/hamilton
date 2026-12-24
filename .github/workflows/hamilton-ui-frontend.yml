@@ -24,7 +24,9 @@ jobs:
       uses: actions/setup-node@v1
       with:
         node-version: ${{ matrix.node-version }}
-    - run: npm install --ignore-scripts
+    - run: npm ci --ignore-scripts
     - run: npm run lint-fix
     - run: npm run format
     - run: npm run build
+    - run: python3 -m unittest test_check_licenses
+    - run: npm run licenses
