@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -403,6 +404,16 @@ def verify_licenses(artifacts_dir: str, rat_jar_path: str, report_only: bool = F
                 return (tree / name).read_bytes()
 
             _check_legal_files(package, read_file)
+            if path == sdist and (package / "LICENSE-wheel").is_file():
+                if read_file("LICENSE-wheel") != (package / "LICENSE-wheel").read_bytes():
+                    raise ValueError(f"Incorrect LICENSE-wheel in {path.name}")
+                project = tomllib.loads(read_file("pyproject.toml").decode())["project"]
+                if set(project.get("license-files", [])) != {
+                    "LICENSE-wheel",
+                    "NOTICE",
+                    "DISCLAIMER",
+                }:
+                    raise ValueError(f"Incorrect wheel license-files in {path.name}")
             report = directory / f"rat-report-{path.name.removesuffix('.tar.gz')}.xml"
             if not _scan_source(tree, jar, report, report_only):
                 valid = False

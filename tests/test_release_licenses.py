@@ -17,12 +17,16 @@
 
 """Release legal files and RAT failure modes."""
 
+import shutil
 import subprocess
+import tarfile
+import tomllib
 import zipfile
 from xml.etree.ElementTree import ParseError
 
 import pytest
 
+from scripts import apache_release_helper as release
 from scripts import verify_apache_artifacts as verify
 
 
@@ -138,3 +142,37 @@ def test_rat_binary_scripts_require_headers(tmp_path, capsys):
     for name in missing:
         (source / name).write_bytes(b"#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\n")
     assert verify._check_rat_report(source, report, False)
+
+
+@pytest.mark.skipif(
+    not (shutil.which("flit") and shutil.which("twine")),
+    reason="requires the release tools",
+)
+def test_lsp_wheel_from_sdist_uses_the_release_wheel_license(tmp_path):
+    config = release.PACKAGE_CONFIGS["lsp"]
+    package = verify.ROOT / config["working_dir"]
+    if not package.exists():
+        pytest.skip("The core source archive excludes LSP")
+    shutil.copytree(
+        package,
+        tmp_path / config["working_dir"],
+        ignore=shutil.ignore_patterns("dist", ".venv", "__pycache__"),
+    )
+    version = tomllib.loads((package / "pyproject.toml").read_text())["project"]["version"]
+    sdist, wheel = release._build_distributions(tmp_path, config, version)
+    with tarfile.open(sdist) as archive:
+        archive.extractall(tmp_path, filter="data")
+    source = tmp_path / sdist.name.removesuffix(".tar.gz")
+    assert (source / "tests/ls_setup.py").is_file()
+    assert (source / "LICENSE").read_bytes() == (package / "LICENSE").read_bytes()
+
+    subprocess.run(["flit", "build", "--no-use-vcs", "--format", "wheel"], cwd=source, check=True)
+    prefix = f"apache_hamilton_lsp-{version}.dist-info/licenses"
+    expected = (package / "LICENSE-wheel").read_bytes()
+    with (
+        zipfile.ZipFile(wheel) as published,
+        zipfile.ZipFile(source / "dist" / wheel.name) as rebuilt,
+    ):
+        assert published.read(f"{prefix}/LICENSE") == expected
+        assert rebuilt.read(f"{prefix}/LICENSE-wheel") == expected
+        assert f"{prefix}/LICENSE" not in rebuilt.namelist()
