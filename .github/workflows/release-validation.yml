@@ -60,12 +60,12 @@ jobs:
           java-version: '17'
       - name: Install release tools
         run: |
-          python -m pip install build flit twine
+          python -m pip install build flit twine pytest
           curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar -o "$RUNNER_TEMP/rat.jar"
           echo "fe513ddd10cdc07e965ba430f2c093d8745ff24a0fb54efe0933653752c53301  $RUNNER_TEMP/rat.jar" | sha256sum --check
       - name: Exercise release tooling
         if: matrix.package == 'hamilton'
-        run: python -m unittest discover -s tests -p 'test_release*.py'
+        run: python -m pytest -q tests/test_release*.py
       - name: Build, inspect, rebuild and exercise the installed wheel
         run: python scripts/release_ci.py "${{ matrix.package }}" --rat-jar "$RUNNER_TEMP/rat.jar"
       - uses: actions/upload-artifact@v4
