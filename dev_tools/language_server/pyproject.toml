@@ -26,7 +26,7 @@ description = "Apache Hamilton Language Server powering IDE features."
 readme = "README.md"
 requires-python = ">=3.11, <4"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "DISCLAIMER"]
+license-files = ["LICENSE-wheel", "NOTICE", "DISCLAIMER"]
 keywords = [
     "hamilton",
     "dagworks",
