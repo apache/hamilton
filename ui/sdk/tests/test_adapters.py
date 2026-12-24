@@ -18,13 +18,15 @@
 import asyncio
 import os.path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
-from hamilton import base, driver, lifecycle
+from hamilton import async_driver, base, driver, lifecycle
 from hamilton.io.materialization import to
 from hamilton_sdk import adapters
+from hamilton_sdk.api import clients
 
 import tests.resources.basic_dag_with_config
 import tests.resources.dag_with_reserved_node_name
@@ -307,6 +309,52 @@ def test_async_result_builder_task_run_not_emitted_on_failure():
     client = _run_async_graph_hooks(["c"], None, success=False)
 
     assert not _emitted_result_builder_tasks(client)
+
+
+def test_async_tracker_sends_every_task_update_before_the_run_ends():
+    """End to end through the async driver: nothing is left behind when the event loop stops."""
+    sent = []
+
+    class Client(clients.BasicAsynchronousHamiltonClient):
+        async def validate_auth(self):
+            pass
+
+        async def project_exists(self, project_id):
+            return True
+
+        async def register_dag_template_if_not_exists(self, **kwargs):
+            return 1
+
+        async def create_and_start_dag_run(self, **kwargs):
+            return 1
+
+        async def flush(self, batch):
+            await asyncio.sleep(0)  # as a request would, let other tasks run
+            sent.extend(u for item in batch for u in item["task_updates"])
+
+    async def run():
+        tracker = adapters.AsyncHamiltonTracker(
+            **(adapter_kwargs | dict(dag_name="async_dag", client_factory=Client))
+        )
+        dr = await (
+            async_driver.Builder()
+            .with_modules(tests.resources.basic_dag_with_config)
+            .with_config({"foo": "baz"})
+            .with_adapters(tracker)
+            .build()
+        )
+        end_request = MagicMock()
+        end_request.__aenter__.return_value = MagicMock()
+        session = MagicMock()
+        session.put.side_effect = lambda *args, **kwargs: sent.append("end") or end_request
+        with patch("aiohttp.ClientSession") as client_session:
+            client_session.return_value.__aenter__.return_value = session
+            await dr.execute(["a", "b", "c"], inputs={"a": 1})
+
+    asyncio.run(run())
+    assert sent.pop() == "end"
+    finished = {u["node_name"] for u in sent if u["status"] == adapters.Status.SUCCESS}
+    assert finished >= {"b", "c", "_result_builder"}
 
 
 def test_parallel_ray():
