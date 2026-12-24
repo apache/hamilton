@@ -16,10 +16,13 @@
 # under the License.
 
 import asyncio
+import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from hamilton_sdk.api.clients import BasicAsynchronousHamiltonClient
 
@@ -80,5 +83,163 @@ def test_async_flush_succeeds_on_2xx():
         batch = [{"dag_run_id": 1, "attributes": [], "task_updates": []}]
         with patch("aiohttp.ClientSession", return_value=_mock_session_with_status(200)):
             await client.flush(batch)
+
+    asyncio.run(run())
+
+
+class FakeBackend:
+    """Records the requests that end a run, and the bulk updates, in the order they arrive."""
+
+    def __init__(self):
+        self.events = []
+        self.failing_dag_run_ids = set()
+        self.can_respond = asyncio.Event()
+        self.can_respond.set()
+
+    async def bulk_update(self, request):
+        dag_run_id = int(request.query["dag_run_id"])
+        updates = [u["node_name"] for u in (await request.json())["task_updates"]]
+        await self.can_respond.wait()
+        if dag_run_id in self.failing_dag_run_ids:
+            return web.Response(status=500)
+        self.events.append((dag_run_id, updates))
+        return web.Response()
+
+    async def end_run(self, request):
+        self.events.append((int(request.match_info["dag_run_id"]), "end"))
+        return web.Response()
+
+
+@contextlib.asynccontextmanager
+async def _client_and_backend():
+    backend = FakeBackend()
+    app = web.Application()
+    app.router.add_put("/api/v1/dag_runs_bulk", backend.bulk_update)
+    app.router.add_put("/api/v1/dag_runs/{dag_run_id}/", backend.end_run)
+    async with TestServer(app) as server:
+        client = BasicAsynchronousHamiltonClient(
+            api_key="test-key", username="test-user", h_api_url=str(server.make_url("")).rstrip("/")
+        )
+        yield client, backend
+
+
+async def _update(client, dag_run_id, node_name):
+    await client.update_tasks(dag_run_id, [], [{"node_name": node_name}])
+
+
+async def _wait_until(condition):
+    async def poll():
+        while not condition():
+            await asyncio.sleep(0.001)
+
+    await asyncio.wait_for(poll(), timeout=5)
+
+
+def test_async_run_end_sends_pending_updates_first():
+    """Covers both the updates the worker has batched and the ones it has yet to pick up."""
+
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            await client.ainit()
+            await _update(client, 1, "batched")
+            await _wait_until(client.data_queue.empty)
+            await _update(client, 1, "queued")
+            await client.log_dag_run_end(1, "SUCCESS")
+            assert backend.events == [(1, ["batched", "queued"]), (1, "end")]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("worker_state", ["never started", "cancelled", "failed"])
+def test_async_run_end_sends_pending_updates_without_a_running_worker(worker_state):
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            if worker_state != "never started":
+                await client.ainit()
+            if worker_state == "cancelled":
+                await _update(client, 1, "batched")
+                await _wait_until(lambda: client.batch)
+                client.worker_task.cancel()
+            elif worker_state == "failed":
+                backend.failing_dag_run_ids = {1}
+                client.max_batch_size = 1
+                await _update(client, 1, "lost")
+                with pytest.raises(aiohttp.ClientResponseError):
+                    await client.worker_task
+                backend.failing_dag_run_ids = set()
+                client.max_batch_size = 100
+            await _update(client, 1, "queued")
+            await client.log_dag_run_end(1, "SUCCESS")
+            batched = ["batched"] if worker_state == "cancelled" else []
+            assert backend.events == [(1, batched + ["queued"]), (1, "end")]
+
+    asyncio.run(run())
+
+
+def test_async_run_end_does_not_affect_the_updates_of_other_runs():
+    """Run 1 fails to send its updates, which neither stops it from ending nor affects run 2."""
+
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            backend.failing_dag_run_ids = {1}
+            await client.ainit()
+            await _update(client, 1, "a")
+            await _update(client, 2, "b")
+            await client.log_dag_run_end(1, "SUCCESS")
+            assert backend.events == [(1, "end")]
+            await _update(client, 2, "c")
+            await client.log_dag_run_end(2, "SUCCESS")
+            assert backend.events == [(1, "end"), (2, ["b", "c"]), (2, "end")]
+
+    asyncio.run(run())
+
+
+def test_async_concurrent_run_ends_send_each_update_once():
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            await client.ainit()
+
+            async def one_run(dag_run_id):
+                for i in range(3):
+                    await _update(client, dag_run_id, f"node_{i}")
+                    await asyncio.sleep(0)
+                await client.log_dag_run_end(dag_run_id, "SUCCESS")
+
+            await asyncio.gather(*(one_run(i) for i in range(5)))
+            for i in range(5):
+                events = [e for run_id, e in backend.events if run_id == i]
+                assert events == [["node_0", "node_1", "node_2"], "end"]
+
+    asyncio.run(run())
+
+
+def test_async_run_end_gives_up_on_a_slow_backend(caplog):
+    """The run ends anyway, and the request that was in flight is neither dropped nor resent."""
+
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            backend.can_respond.clear()
+            client.flush_timeout = 0.05
+            await client.ainit()
+            await _update(client, 1, "a")
+            await client.log_dag_run_end(1, "SUCCESS")
+            assert backend.events == [(1, "end")]
+            assert "Timed out after 0.05s" in caplog.text
+            backend.can_respond.set()
+            await _wait_until(lambda: len(backend.events) > 1)
+            client.flush_timeout = 5
+            await client.log_dag_run_end(1, "SUCCESS")
+            assert backend.events == [(1, "end"), (1, ["a"]), (1, "end")]
+
+    asyncio.run(run())
+
+
+def test_async_worker_flushes_and_exits_on_none():
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            await _update(client, 1, "a")
+            await client.data_queue.put(None)
+            await asyncio.wait_for(client.worker(), timeout=5)
+            assert backend.events == [(1, ["a"])]
 
     asyncio.run(run())

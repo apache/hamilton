@@ -583,12 +583,46 @@ class BasicAsynchronousHamiltonClient(HamiltonClient):
         else:
             self.ssl = ssl.create_default_context(cafile=verify)
         self.flush_interval = 5
+        self.flush_timeout = 10  # max seconds the end of a run waits for its updates to be sent
         self.data_queue = asyncio.Queue()
+        self.batch = []  # on the instance so that a restarted worker picks up where it left off
+        self.worker_task = None
         self.running = True
         self.max_batch_size = 100
 
     async def ainit(self):
-        asyncio.create_task(self.worker())
+        self._ensure_worker()
+
+    def _ensure_worker(self):
+        """Starts the worker if it was never started, or if it has since died."""
+        if self.worker_task is None or self.worker_task.done():
+            self.worker_task = asyncio.create_task(self.worker())
+
+    async def _flush_dag_run(self, dag_run_id: int):
+        """Waits for the worker to send everything queued so far for this DAG run.
+
+        Gives up after `flush_timeout`, and never raises because of a failed request, as tracking
+        should not break the run. This goes through the queue as the worker may be holding on to
+        some of the updates already.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.flush_timeout
+        flushed = loop.create_future()
+        await self.data_queue.put({"dag_run_id": dag_run_id, "flushed": flushed})
+        while not flushed.done():
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                logger.warning(
+                    f"Timed out after {self.flush_timeout}s waiting for the updates of DAG run "
+                    f"{dag_run_id} to be sent. Some may be missing from the UI."
+                )
+                return
+            self._ensure_worker()
+            await asyncio.wait(
+                {flushed, self.worker_task},
+                timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
 
     async def flush(self, batch):
         """Flush the batch (send it to the backend or process it)."""
@@ -615,33 +649,47 @@ class BasicAsynchronousHamiltonClient(HamiltonClient):
                         raise
 
     async def worker(self):
-        """Worker thread to process the queue"""
-        batch = []
+        """Worker task to process the queue"""
         last_flush_time = time.time()
         logger.debug("Starting worker")
         while True:
             logger.debug(
-                f"Awaiting item from queue -- current batched # of items are: {len(batch)}"
+                f"Awaiting item from queue -- current batched # of items are: {len(self.batch)}"
             )
             try:
                 item = await asyncio.wait_for(self.data_queue.get(), timeout=self.flush_interval)
-                batch.append(item)
             except asyncio.TimeoutError:
                 # This is fine, we just keep waiting
                 pass
             else:
                 if item is None:
+                    batch, self.batch = self.batch, []
                     await self.flush(batch)
                     return
+                if "flushed" in item:
+                    await self._handle_flush_request(**item)
+                else:
+                    self.batch.append(item)
 
             # Check if batch is full or flush interval has passed
             if (
-                len(batch) >= self.max_batch_size
+                len(self.batch) >= self.max_batch_size
                 or (time.time() - last_flush_time) >= self.flush_interval
             ):
+                batch, self.batch = self.batch, []
                 await self.flush(batch)
-                batch = []
                 last_flush_time = time.time()
+
+    async def _handle_flush_request(self, dag_run_id: int, flushed: asyncio.Future):
+        """Sends the updates of one DAG run, leaving those of other runs in the batch."""
+        batch = [item for item in self.batch if item["dag_run_id"] == dag_run_id]
+        self.batch = [item for item in self.batch if item["dag_run_id"] != dag_run_id]
+        try:
+            await self.flush(batch)
+        except Exception:
+            logger.exception(f"Failed to send the last updates of DAG run {dag_run_id}")
+        finally:
+            flushed.set_result(None)
 
     def _common_headers(self) -> dict[str, Any]:
         """Yields the common headers for all requests.
@@ -870,6 +918,7 @@ class BasicAsynchronousHamiltonClient(HamiltonClient):
         )
 
     async def log_dag_run_end(self, dag_run_id: int, status: str):
+        await self._flush_dag_run(dag_run_id)
         logger.debug(f"Logging end of DAG run {dag_run_id} with status {status}")
         url = f"{self.base_url}/dag_runs/{dag_run_id}/"
         data = make_json_safe({"run_status": status, "run_end_time": datetime.datetime.now(UTC)})
