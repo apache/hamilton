@@ -54,12 +54,17 @@ that label.
 
 Each of the three files has a detached `.asc` signature and a `.sha512` file
 on SVN. The Python distributions reuse the version in the project metadata.
-Use the release helper for official builds. A direct Flit build may have a
-different license or lack frontend assets.
+Use the release helper for official builds. A direct Flit build of the UI
+omits compiled frontend assets.
 
 Each artifact carries `LICENSE`, `NOTICE` and `DISCLAIMER`. Core uses
 `LICENSE-python` as its packaged license because the curated source excludes
-the scikit-learn example. The LSP wheel omits attributions specific to tests.
+the scikit-learn example.
+The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
+Wheels omit the test. Keep `LICENSE-wheel` in the sdist and in the LSP
+`project.license-files` setting so plain Flit builds select the wheel text.
+The release helper packages that same text as `LICENSE` in the release wheel.
+
 The UI source tarball includes the frontend, lockfile and backend needed to
 rebuild the wheel. The UI wheel includes compiled assets and third-party
 attributions. Review the shipped files against the

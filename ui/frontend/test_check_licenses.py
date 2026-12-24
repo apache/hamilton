@@ -16,64 +16,65 @@
 # under the License.
 
 import json
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
 
 import check_licenses as checker
+import pytest
 
 
-class BundleTests(unittest.TestCase):
-    def setUp(self):
-        self.files = {
-            "css-inputs.json": b'["node_modules/reactflow/base.css"]',
-            "assets/styles.css": b"styles",
-            "assets/a.js": b"chunk",
-            "assets/a.js.map": b'{"sources":["../../node_modules/react/index.js"]}',
-            "assets/b.js": b"chunk",
-            "assets/b.js.map": b'{"sources":["../../node_modules/a/node_modules/@b/c/d.js"]}',
-            "assets/rolldown-runtime-abc.js": b"runtime",
-            "assets/font.woff": b"font",
-        }
+@pytest.fixture
+def files():
+    return {
+        "css-inputs.json": b'["node_modules/reactflow/base.css"]',
+        "assets/styles.css": b"styles",
+        "assets/a.js": b"chunk",
+        "assets/a.js.map": b'{"sources":["../../node_modules/react/index.js"]}',
+        "assets/b.js": b"chunk",
+        "assets/b.js.map": b'{"sources":["../../node_modules/a/node_modules/@b/c/d.js"]}',
+        "assets/rolldown-runtime-abc.js": b"runtime",
+        "assets/font.woff": b"font",
+    }
 
-    def test_every_chunk_and_static_asset(self):
-        packages, _, assets = checker.bundle_inputs(self.files)
-        for path in ("react", "a/node_modules/@b/c", "rolldown", "reactflow"):
-            self.assertIn("node_modules/" + path, packages)
-        self.assertIn("assets/font.woff", assets)
 
-    def test_missing_map(self):
-        del self.files["assets/b.js.map"]
-        with self.assertRaisesRegex(ValueError, "Missing source map"):
-            checker.bundle_inputs(self.files)
+def test_every_chunk_and_static_asset(files):
+    packages, _, assets = checker.bundle_inputs(files)
+    for path in ("react", "a/node_modules/@b/c", "rolldown", "reactflow"):
+        assert "node_modules/" + path in packages
+    assert "assets/font.woff" in assets
 
-    def test_invalid_map_paths(self):
-        with self.assertRaisesRegex(ValueError, "Invalid npm"):
-            checker.package_path("../../node_modules/../../outside/x.js")
 
-    def test_license_decision_and_text_required(self):
-        with tempfile.TemporaryDirectory() as temp:
-            package = Path(temp)
-            manifest = package / "package.json"
-            data = {"name": "dep", "version": "1", "license": "UNKNOWN"}
-            manifest.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, "Review license"):
-                checker.package_license(package)
-            data["license"] = "MIT"
-            manifest.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, "Missing license text"):
-                checker.package_license(package)
-            (package / "LICENSE.md").write_text("MIT")
-            (package / "NOTICE").write_text("Upstream attribution")
-            self.assertIn("Upstream attribution", checker.package_license(package)[2])
+def test_missing_map(files):
+    del files["assets/b.js.map"]
+    with pytest.raises(ValueError, match="Missing source map"):
+        checker.bundle_inputs(files)
 
-    def test_reviewed_inventory_and_packaged_text_must_match(self):
-        with patch.object(checker, "INVENTORY") as inventory:
-            inventory.read_text.return_value = "known"
-            with self.assertRaisesRegex(ValueError, "inventory changed"):
-                checker.verify(self.files, "changed", b"report")
-            with self.assertRaisesRegex(ValueError, "Missing or stale"):
-                checker.verify(self.files, "known", b"report")
-            self.files[checker.ATTRIBUTIONS] = b"report"
-            checker.verify(self.files, "known", b"report")
+
+def test_invalid_map_paths():
+    with pytest.raises(ValueError, match="Invalid npm"):
+        checker.package_path("../../node_modules/../../outside/x.js")
+
+
+def test_license_decision_and_text_required(tmp_path):
+    manifest = tmp_path / "package.json"
+    data = {"name": "dep", "version": "1", "license": "UNKNOWN"}
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Review license"):
+        checker.package_license(tmp_path)
+    data["license"] = "MIT"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Missing license text"):
+        checker.package_license(tmp_path)
+    (tmp_path / "LICENSE.md").write_text("MIT")
+    (tmp_path / "NOTICE").write_text("Upstream attribution")
+    assert "Upstream attribution" in checker.package_license(tmp_path)[2]
+
+
+def test_reviewed_inventory_and_packaged_text_must_match(files, tmp_path, monkeypatch):
+    inventory = tmp_path / "inventory"
+    inventory.write_text("known")
+    monkeypatch.setattr(checker, "INVENTORY", inventory)
+    with pytest.raises(ValueError, match="inventory changed"):
+        checker.verify(files, "changed", b"report")
+    with pytest.raises(ValueError, match="Missing or stale"):
+        checker.verify(files, "known", b"report")
+    files[checker.ATTRIBUTIONS] = b"report"
+    checker.verify(files, "known", b"report")

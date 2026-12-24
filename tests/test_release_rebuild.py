@@ -15,45 +15,42 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import tempfile
-import unittest
 import zipfile
-from pathlib import Path
+
+import pytest
 
 from scripts.verify_rebuild import compare
 
 
-class RebuildTest(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+def write_wheel(path, entries):
+    with zipfile.ZipFile(path, "w") as archive:
+        for key, value in entries.items():
+            archive.writestr(key, value)
+    return path
 
-    def wheel(self, name, entries):
-        path = self.root / name
-        with zipfile.ZipFile(path, "w") as archive:
-            for key, value in entries.items():
-                archive.writestr(key, value)
-        return path
 
-    def test_member_order_is_immaterial(self):
-        compare(
-            self.wheel("a.whl", {"x": "1", "y": "2"}), self.wheel("b.whl", {"y": "2", "x": "1"})
-        )
+def test_member_order_is_immaterial(tmp_path):
+    compare(
+        write_wheel(tmp_path / "a.whl", {"x": "1", "y": "2"}),
+        write_wheel(tmp_path / "b.whl", {"y": "2", "x": "1"}),
+    )
 
-    def test_detects_added_removed_and_changed_members(self):
-        original = self.wheel("a.whl", {"x": "1", "RECORD": "hash"})
-        for entries in (
-            {"x": "1"},
-            {"x": "1", "RECORD": "bad"},
-            {"x": "1", "RECORD": "hash", "z": "3"},
-        ):
-            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, "differs"):
-                compare(original, self.wheel("b.whl", entries))
 
-    def test_sdist_exact_bytes(self):
-        a, b = self.root / "a.tar.gz", self.root / "b.tar.gz"
-        a.write_bytes(b"abc")
-        b.write_bytes(b"abd")
-        with self.assertRaisesRegex(ValueError, "SHA512"):
-            compare(a, b)
+@pytest.mark.parametrize(
+    "entries",
+    [{"x": "1"}, {"x": "1", "RECORD": "bad"}, {"x": "1", "RECORD": "hash", "z": "3"}],
+    ids=["removed", "changed", "added"],
+)
+def test_detects_different_members(tmp_path, entries):
+    original = write_wheel(tmp_path / "a.whl", {"x": "1", "RECORD": "hash"})
+    rebuilt = write_wheel(tmp_path / "b.whl", entries)
+    with pytest.raises(ValueError, match="differs"):
+        compare(original, rebuilt)
+
+
+def test_sdist_exact_bytes(tmp_path):
+    a, b = tmp_path / "a.tar.gz", tmp_path / "b.tar.gz"
+    a.write_bytes(b"abc")
+    b.write_bytes(b"abd")
+    with pytest.raises(ValueError, match="SHA512"):
+        compare(a, b)
