@@ -110,9 +110,9 @@ def check_prerequisites(args):
     required_tools = ["flit", "twine"]
     if not args.rebuild:
         required_tools.append("git")
-    if not args.no_sign:
+    if args.sign:
         required_tools.append("gpg")
-    if not args.no_upload:
+    if args.upload:
         required_tools.append("svnmucc")
     if args.package == "ui":
         required_tools.extend(["node", "npm"])
@@ -135,8 +135,7 @@ def sign_artifacts(archive_name: str) -> list[str] | None:
     except subprocess.CalledProcessError as e:
         print(f"Error signing tarball: {e}")
         print(
-            "Tip: if you don't have a GPG key configured, re-run with --no-sign (and optionally\n"
-            "--no-upload) to skip signing and SVN upload (useful for local testing).\n"
+            "For an unsigned local build, omit --sign and --upload.\n"
             "To set up a GPG key for real releases:\n"
             "  1. gpg --gen-key\n"
             "  2. gpg --list-secret-keys   # note your KEYID\n"
@@ -252,7 +251,7 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
 
 
 def create_release_artifacts(
-    package_config: dict, version: str, no_sign: bool = False, rebuild: bool = False
+    package_config: dict, version: str, sign: bool = False, rebuild: bool = False
 ) -> list[str]:
     """Produce the voted source and the two Python distributions retained alongside it."""
     output = Path(package_config["working_dir"]).resolve() / "dist"
@@ -278,14 +277,26 @@ def create_release_artifacts(
             root = staging / source.name.removesuffix(".tar.gz")
         artifacts.extend(_build_distributions(root, package_config, version))
 
-        if not (no_sign or rebuild):
+        if sign and not rebuild:
             for path in artifacts.copy():
                 sidecars = sign_artifacts(str(path))
                 if sidecars is None:
                     raise ValueError(f"Could not sign {path.name}")
                 artifacts.extend(map(Path, sidecars))
 
+        # Wait until the build and any signing have succeeded. A rerun may change
+        # versions or switch from signed to unsigned, leaving misleading sidecars.
+        if output.is_symlink():
+            raise ValueError(f"Refusing to clean a symlinked output directory: {output}")
         output.mkdir(exist_ok=True)
+        name = package_config["name"]
+        for prefix in (name, name.replace("-", "_")):
+            for previous in output.glob(f"{prefix}-[0-9]*"):
+                artifact = previous.name.removesuffix(".asc").removesuffix(".sha512")
+                if artifact.endswith((".tar.gz", ".whl")) and (
+                    previous.is_file() or previous.is_symlink()
+                ):
+                    previous.unlink()
         for path in artifacts:
             shutil.copyfile(path, output / path.name)
         return [str(output / path.name) for path in artifacts]
@@ -381,179 +392,80 @@ On behalf of the Apache {PROJECT_SHORT_NAME} PPMC,
     print("=" * 80)
 
 
-def main():
-    """
-    ### How to Use the Updated Script
-
-    1.  **Install the `flit` module**:
-        ```bash
-        pip install flit
-        ```
-    2.  **Configure the Script**: The script now supports multiple Hamilton packages.
-        Available packages: hamilton, sdk, lsp, contrib, ui
-    3.  **Prerequisites**:
-        * You must have `git`, `gpg`, `svn`, and the `flit` Python module installed.
-        * Your GPG key and SVN access must be configured for your Apache ID.
-    4.  **Run the Script**:
-        Open your terminal, navigate to the root of your project directory, and run the script
-        with the desired package, version, release candidate number, and Apache ID.
-
-    Note: if you have multiple gpg keys, specify the default in ~/.gnupg/gpg.conf add a line with `default-key <KEYID>`.
-
-    Use --no-sign (-ns) to skip GPG signing (e.g., when a key is not available locally).
-    This implicitly sets --no-upload, since unsigned artifacts must never be published.
-    Use --no-upload (-nu) alone to build and sign without publishing (e.g., to rehearse signing).
-
-    Examples:
-        python apache_release_helper.py --package hamilton 1.89.0 0 your_apache_id
-        python apache_release_helper.py --package sdk 0.8.0 0 your_apache_id
-        python apache_release_helper.py --package lsp 0.1.0 0 your_apache_id
-        python apache_release_helper.py --package contrib 0.0.8 0 your_apache_id
-        python apache_release_helper.py --package ui 0.0.17 0 your_apache_id
-        python apache_release_helper.py -ns --package ui 0.0.18 0
-    """
+def main(argv=None):
+    """Build locally unless the release manager explicitly requests more steps."""
     parser = argparse.ArgumentParser(
-        description="Automates parts of the Apache release process for Hamilton packages."
+        description="Build unsigned Hamilton artifacts locally by default. Git tags are never pushed.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--package", required=True, choices=PACKAGE_CONFIGS)
+    parser.add_argument("version", help="Package version, e.g. 1.90.0")
+    parser.add_argument("rc_num", help="Candidate number, e.g. 0 for RC0")
+    parser.add_argument("apache_id", nargs="?", help="Apache user ID for --upload")
+    parser.add_argument(
+        "--sign", action="store_true", help="Sign locally and write SHA512 checksums"
     )
     parser.add_argument(
-        "--package",
-        required=True,
-        choices=list(PACKAGE_CONFIGS.keys()),
-        help="Which Hamilton package to release (hamilton, sdk, lsp, contrib, ui)",
-    )
-    parser.add_argument("version", help="The new release version (e.g., '1.0.0').")
-    parser.add_argument("rc_num", help="The release candidate number (e.g., '0' for RC0).")
-    parser.add_argument(
-        "apache_id",
-        nargs="?",
-        default=None,
-        help="Your Apache user ID. Required unless --no-upload is set.",
+        "--tag", action="store_true", help="Create the local RC tag after a successful build"
     )
     parser.add_argument(
-        "-ns",
-        "--no-sign",
+        "--upload",
         action="store_true",
-        help="Skip GPG signing. Unsigned artifacts cannot be used for an official release vote.",
-    )
-    parser.add_argument(
-        "-nu",
-        "--no-upload",
-        action="store_true",
-        help="Skip git tagging and SVN upload. Useful for validating the build locally.",
+        help="Stage the signed files on Apache SVN. Requires --sign, an Apache ID and a matching local RC tag or --tag.",
     )
     parser.add_argument(
         "--rebuild",
         action="store_true",
-        help="Rebuild the sdist and wheel from extracted ASF source without signing, tagging or uploading.",
+        help="Rebuild only the Python packages from extracted ASF source",
     )
-    args = parser.parse_args()
-    if args.rebuild:
-        args.no_sign = True
+    args = parser.parse_args(argv)
+    if args.rebuild and (args.sign or args.tag or args.upload):
+        parser.error("--rebuild cannot be combined with --sign, --tag or --upload")
+    if args.upload and not (args.sign and args.apache_id):
+        parser.error("--upload requires --sign and an Apache user ID")
+    if not args.rc_num.isdecimal():
+        parser.error("RC number must be a non-negative integer")
 
-    if args.no_sign:
-        args.no_upload = True  # never upload unsigned artifacts
-
-    package_key = args.package
-    version = args.version
-    rc_num = args.rc_num
-    apache_id = args.apache_id
-
-    if not args.no_upload and not apache_id:
-        parser.error("apache_id is required unless --no-upload (or --no-sign) is set.")
-
-    # Get package configuration
-    package_config = PACKAGE_CONFIGS[package_key]
-    package_name = package_config["name"]
-
-    print(f"\n{'=' * 80}")
-    print(f"  Apache Hamilton Release Helper - {package_name}")
-    print(f"{'=' * 80}\n")
-
+    config = PACKAGE_CONFIGS[args.package]
+    name = config["name"]
     check_prerequisites(args)
+    current = get_version_from_file(config)
+    if current != args.version:
+        sys.exit(f"Expected version {current} from {config['version_file']}, got {args.version}")
 
-    # Validate version matches what's in the version file
-    current_version = get_version_from_file(package_config)
-    print(f"Current version in {package_config['version_file']}: {current_version}")
-    if current_version != version:
-        print("Update the version in the version file to match the expected version.")
-        sys.exit(1)
+    if (args.sign or args.tag) and subprocess.check_output(["git", "status", "--porcelain"]):
+        sys.exit("Commit or stash changes before signing or tagging a release from HEAD.")
 
-    if not args.no_sign and subprocess.check_output(["git", "status", "--porcelain"]):
-        sys.exit("Commit or stash changes before signing a release from HEAD.")
+    tag = f"{name}-v{args.version}-incubating-RC{args.rc_num}"
+    if args.tag or args.upload:
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        exists = bool(subprocess.check_output(["git", "tag", "--list", tag]))
+        if exists:
+            target = subprocess.check_output(
+                ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
+            ).strip()
+            if target != head:
+                sys.exit(f"{tag} does not point to HEAD. Choose a new RC number.")
+        elif not args.tag:
+            sys.exit(f"Missing local tag {tag}. Use --tag to create it.")
 
-    # Create git tag (from repo root)
-    tag_name = f"{package_name}-v{version}-incubating-RC{rc_num}"
-    if args.no_upload:
-        print(f"\n[--no-upload] Skipping git tag creation: {tag_name}")
-    else:
-        print(f"\nChecking for git tag '{tag_name}'...")
-        try:
-            # Check if the tag already exists
-            existing_tag = subprocess.check_output(["git", "tag", "-l", tag_name]).decode().strip()
-            if existing_tag == tag_name:
-                if subprocess.check_output(
-                    ["git", "rev-parse", f"{tag_name}^{{commit}}"]
-                ) != subprocess.check_output(["git", "rev-parse", "HEAD"]):
-                    sys.exit(f"{tag_name} does not point to HEAD. Choose a new RC number.")
-                print(f"Git tag '{tag_name}' already exists.")
-                response = input(
-                    "Do you want to continue without creating a new tag? (y/n): "
-                ).lower()
-                if response != "y":
-                    print("Aborting.")
-                    sys.exit(1)
-            else:
-                # Tag does not exist, create it
-                print(f"Creating git tag '{tag_name}'...")
-                subprocess.run(["git", "tag", tag_name], check=True)
-                print(f"Git tag {tag_name} created.")
-        except subprocess.CalledProcessError as e:
-            print(f"Error checking or creating Git tag: {e}")
-            sys.exit(1)
+    artifacts = create_release_artifacts(config, args.version, sign=args.sign, rebuild=args.rebuild)
+    if not artifacts:
+        sys.exit("No artifacts produced.")
+    print("Built locally:", *artifacts, sep="\n  ")
+    if args.tag or args.upload:
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head:
+            sys.exit("HEAD changed during the build. Run the build again.")
+        if not exists and args.tag:
+            subprocess.run(["git", "tag", tag, head], check=True)
+            print(f"Created local tag {tag}")
 
-    # Create artifacts
-    print(f"\n{'=' * 80}")
-    print("  Building Release Artifacts")
-    print(f"{'=' * 80}\n")
-    files_to_upload = create_release_artifacts(
-        package_config, version, no_sign=args.no_sign, rebuild=args.rebuild
-    )
-    if not files_to_upload:
-        sys.exit(1)
-
-    if args.no_upload:
-        print(f"\n{'=' * 80}")
-        print("  [--no-upload] Skipping SVN upload")
-        print(f"{'=' * 80}\n")
-        print("Artifacts built successfully:")
-        for f in files_to_upload:
-            print(f"  {f}")
-        if args.no_sign:
-            print("\nNote: artifacts are unsigned and cannot be used for an official release vote.")
-    else:
-        # Upload artifacts
-        print(f"\n{'=' * 80}")
-        print("  Uploading to Apache SVN")
-        print(f"{'=' * 80}\n")
-        # NOTE: You MUST have your SVN client configured to use your Apache ID and have permissions.
-        svn_url = svn_upload(package_name, version, rc_num, files_to_upload, apache_id)
-        if not svn_url:
-            sys.exit(1)
-
-        # Generate email
-        print(f"\n{'=' * 80}")
-        print("  Vote Email Template")
-        print(f"{'=' * 80}\n")
-        generate_email_template(package_name, version, rc_num, svn_url)
-
-        print("\n" + "=" * 80)
-        print("  Process Complete!")
-        print("=" * 80)
-        print("\nNext steps:")
-        print(f"1. Push the git tag: git push origin {tag_name}")
-        print("2. Copy the email template above and send to dev@hamilton.apache.org")
-        print("3. Wait for votes (minimum 72 hours)")
-        print("\n")
+    if args.upload:
+        url = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
+        if not url:
+            sys.exit("SVN upload failed.")
+        generate_email_template(name, args.version, args.rc_num, url)
+        print(f"Push the RC tag manually before calling the vote: git push origin refs/tags/{tag}")
 
 
 if __name__ == "__main__":
