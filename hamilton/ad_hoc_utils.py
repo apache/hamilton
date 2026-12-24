@@ -32,6 +32,7 @@ from types import ModuleType
 def _copy_func(f):
     """Returns a function with the same properties as the original one"""
     fn = types.FunctionType(f.__code__, f.__globals__, f.__name__, f.__defaults__, f.__closure__)
+    fn.__kwdefaults__ = f.__kwdefaults__
     # in case f was given attrs (note this dict is a shallow copy):
     fn.__dict__.update(f.__dict__)
     fn.__annotations__ = f.__annotations__  # No idea why this is not a parameter...
