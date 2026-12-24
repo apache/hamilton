@@ -277,7 +277,19 @@ def create_release_artifacts(
                     raise ValueError(f"Could not sign {path.name}")
                 artifacts.extend(map(Path, sidecars))
 
+        # Wait until the build and any signing have succeeded. A rerun may change
+        # versions or switch from signed to unsigned, leaving misleading sidecars.
+        if output.is_symlink():
+            raise ValueError(f"Refusing to clean a symlinked output directory: {output}")
         output.mkdir(exist_ok=True)
+        name = package_config["name"]
+        for prefix in (name, name.replace("-", "_")):
+            for previous in output.glob(f"{prefix}-[0-9]*"):
+                artifact = previous.name.removesuffix(".asc").removesuffix(".sha512")
+                if artifact.endswith((".tar.gz", ".whl")) and (
+                    previous.is_file() or previous.is_symlink()
+                ):
+                    previous.unlink()
         for path in artifacts:
             shutil.copyfile(path, output / path.name)
         return [str(output / path.name) for path in artifacts]
