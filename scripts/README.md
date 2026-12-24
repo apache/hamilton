@@ -90,12 +90,19 @@ gpg --list-secret-keys
 export GPG_TTY="$(tty)"
 ```
 
-Rehearse in a checkout with an empty package `dist/` directory. The unsigned
-mode disables signing, tagging and upload. For a signed local rehearsal,
-replace `--no-sign` with `--no-upload`.
+Run the helper without action flags to build all three artifacts locally.
+Each invocation builds fresh files from HEAD. It replaces earlier distributions
+and their signature and checksum files for the same package in `dist/`.
+
+- Add `--sign` to sign locally and write SHA512 checksums.
+- Add `--tag` to create a local RC tag after the build succeeds. A matching
+  tag can be reused. The helper never pushes tags.
+- Combine `--sign --tag` for a local rehearsal. Only `--upload` writes to SVN.
+  Uploading requires signing, an Apache ID and either a matching local RC tag
+  or the explicit `--tag` flag.
 
 ```bash
-python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" --no-sign
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
 RAT_JAR="$(mktemp -d)/apache-rat-0.18.jar"
 curl -fsSL -o "$RAT_JAR" https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
 python scripts/verify_apache_artifacts.py licenses --artifacts-dir "$BUILD_DIR/dist" --rat-jar "$RAT_JAR"
@@ -108,7 +115,7 @@ for the exact commit, then stage a signed candidate with the release manager's
 credentials. Confirm the helper's local tag points to that commit before pushing.
 
 ```bash
-python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID"
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
 git rev-parse HEAD "$RC_TAG^{commit}"
 git push origin "refs/tags/$RC_TAG"
 ```

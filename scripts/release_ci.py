@@ -58,7 +58,7 @@ def validate(key: str, rat: Path) -> None:
     version = get_version_from_file(config)
     dist = (Path(config["working_dir"]) / "dist").resolve()
     name = config["name"].replace("-", "_")
-    run("scripts/apache_release_helper.py", "--package", key, version, "0", "--no-sign")
+    run("scripts/apache_release_helper.py", "--package", key, version, "0")
     wheel = dist / f"{name}-{version}-py3-none-any.whl"
     run("-m", "twine", "check", dist / f"{name}-{version}.tar.gz", wheel)
     run("scripts/verify_apache_artifacts.py", "licenses", "--rat-jar", rat, "--artifacts-dir", dist)
