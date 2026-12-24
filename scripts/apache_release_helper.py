@@ -231,7 +231,16 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
             frontend = root / "ui/frontend"
             for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
                 subprocess.run(command, cwd=frontend, env=env, check=True)
-            shutil.copytree(frontend / "build", package / "hamilton_ui/build")
+            # A local rebuild can start with assets from an earlier UI build.
+            # Replace them only in the disposable copy, never in the caller's tree.
+            target = package / "hamilton_ui/build"
+            if not target.parent.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"UI destination escapes the staging directory: {target}")
+            if target.is_symlink():
+                target.unlink()
+            elif target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(frontend / "build", target)
         if wheel_license.exists():
             shutil.copyfile(wheel_license, package / "LICENSE")
         flit.extend(["--format", "wheel"])
