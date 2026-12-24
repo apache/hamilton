@@ -46,37 +46,11 @@ PYTHON_VERSION="${PYTHON_VERSION:-3.11}"
 # Derived names
 SRC_TAR="${PACKAGE}-${VERSION}-incubating-src.tar.gz"
 WHEEL_NAME="$(echo "${PACKAGE}" | tr '-' '_')-${VERSION}-py3-none-any.whl"
-EXTRACTED_DIR="$(echo "${PACKAGE}" | tr '-' '_')-${VERSION}"
+SDIST="apache_hamilton-${VERSION}.tar.gz"
+EXTRACTED_DIR="${SRC_TAR%.tar.gz}"
 WORK_DIR="hamilton-rc${RC}-validation"
-RAT_VERSION="0.15"
+RAT_VERSION="0.18"
 RAT_JAR="apache-rat-${RAT_VERSION}.jar"
-
-# Keep in sync with root .rat-excludes
-RAT_EXCLUDES_CONTENT='# Requirements/data files (not source code)
-.*\.txt
-.*\.jsonl
-
-# SPDX short license template (is itself a license reference)
-SHORT_LICENSE\.md
-
-# Data files (not source code)
-.*\.json
-.*\.csv
-.*\.fwf
-.*\.xml
-
-# Git and version control config
-\.gitignore
-\.rat-excludes
-
-# Third-party vendored code with its own license (MIT)
-.*databackend\.py
-
-# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
-original_script\.py
-
-# PKG-INFO (generated metadata)
-PKG-INFO'
 
 # Colors for output
 RED='\033[0;31m'
@@ -175,7 +149,7 @@ fi
 # =============================================================================
 section "Step 3: Verifying GPG Signatures"
 
-for artifact in "$SRC_TAR" "$WHEEL_NAME"; do
+for artifact in "$SRC_TAR" "$SDIST" "$WHEEL_NAME"; do
     if [ -f "$artifact" ] && [ -f "${artifact}.asc" ]; then
         if gpg --verify "${artifact}.asc" "$artifact" 2>&1; then
             pass_check "GPG signature valid: $artifact"
@@ -192,7 +166,7 @@ done
 # =============================================================================
 section "Step 4: Verifying SHA512 Checksums"
 
-for artifact in "$SRC_TAR" "$WHEEL_NAME"; do
+for artifact in "$SRC_TAR" "$SDIST" "$WHEEL_NAME"; do
     if [ -f "$artifact" ] && [ -f "${artifact}.sha512" ]; then
         expected=$(tr -d '[:space:]' < "${artifact}.sha512")
         actual=$(shasum -a 512 "$artifact" | awk '{print $1}')
@@ -244,7 +218,7 @@ pass_check "Python environment created and release deps installed"
 # =============================================================================
 section "Step 6: Checking License Headers with Apache RAT"
 
-curl -sO "https://repo1.maven.org/maven2/org/apache/rat/apache-rat/${RAT_VERSION}/apache-rat-${RAT_VERSION}.jar"
+curl -fsSLO "https://repo1.maven.org/maven2/org/apache/rat/apache-rat/${RAT_VERSION}/apache-rat-${RAT_VERSION}.jar"
 
 if [ -f "$RAT_JAR" ]; then
     pass_check "Apache RAT downloaded"
@@ -252,12 +226,10 @@ else
     fail_check "Failed to download Apache RAT"
 fi
 
-# Write the updated .rat-excludes
-echo "$RAT_EXCLUDES_CONTENT" > .rat-excludes
-
 # Copy artifacts into dist/ for the verification script
 mkdir -p dist
 cp ../"$SRC_TAR"* dist/
+cp ../"$SDIST"* dist/
 cp ../"$WHEEL_NAME"* dist/
 
 # Run verification script

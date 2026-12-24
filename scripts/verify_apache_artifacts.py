@@ -43,13 +43,13 @@ import argparse
 import glob
 import hashlib
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 
 # Configuration
 PROJECT_SHORT_NAME = "hamilton"
@@ -204,11 +204,11 @@ def verify_signatures(artifacts_dir: str) -> bool:
     if not os.path.exists(artifacts_dir):
         _fail(f"Artifacts directory not found: {artifacts_dir}")
 
-    # Find all artifacts (exclude .asc and .sha512 files)
+    # Ignore generated RAT reports, KEYS and signature/checksum sidecars.
     all_files = [
         f for f in os.listdir(artifacts_dir) if os.path.isfile(os.path.join(artifacts_dir, f))
     ]
-    artifacts = [f for f in all_files if not f.endswith((".asc", ".sha512"))]
+    artifacts = [f for f in all_files if f.endswith((".tar.gz", ".whl"))]
 
     if not artifacts:
         print(f"⚠️  No artifacts found in {artifacts_dir}")
@@ -256,220 +256,128 @@ def verify_signatures(artifacts_dir: str) -> bool:
 # ============================================================================
 
 
-def _check_licenses_with_rat(
-    artifact_path: str,
-    rat_jar_path: str,
-    report_name: str,
-    report_only: bool = False,
-) -> bool:
-    """Run Apache RAT license checker on artifact."""
-    print(f"\nRunning Apache RAT on: {os.path.basename(artifact_path)}")
-    print("-" * 80)
+ROOT = Path(__file__).resolve().parents[1]
+RAT_SHA256 = "fe513ddd10cdc07e965ba430f2c093d8745ff24a0fb54efe0933653752c53301"
 
-    # Create reports directory
-    report_dir = "dist"
-    os.makedirs(report_dir, exist_ok=True)
 
-    rat_report_xml = os.path.join(report_dir, f"rat-report-{report_name}.xml")
-    rat_report_txt = os.path.join(report_dir, f"rat-report-{report_name}.txt")
+def _check_rat_report(report: Path, report_only: bool) -> bool:
+    """Reject incomplete reports even when diagnostics-only mode was requested."""
+    root = ET.parse(report).getroot()
+    standard = root.findall("resource[@type='STANDARD']")
+    if root.tag != "rat-report" or not standard:
+        raise ValueError(f"No source files scanned in {report}")
+    issues = []
+    for resource in standard:
+        licenses = resource.findall("license")
+        if not licenses or any(x.get("approval") not in ("true", "false") for x in licenses):
+            raise ValueError(f"Missing RAT approval status in {report}")
+        if any(x.get("approval") == "false" for x in licenses):
+            issues.append(resource.get("name"))
+    print(f"{report}: {len(standard)} source files, {len(issues)} unapproved")
+    for name in issues:
+        print(f"  Unapproved: {name}")
+    return report_only or not issues
 
-    # Extract archive to temp directory
-    with tempfile.TemporaryDirectory() as temp_dir:
-        extract_dir = os.path.join(temp_dir, "extracted")
-        os.makedirs(extract_dir)
 
-        print("  Extracting archive...")
-        try:
-            with tarfile.open(artifact_path, "r:gz") as tar:
-                # Use data filter for Python 3.12+ to avoid deprecation warning
-                tar.extractall(extract_dir, filter="data")
-            print("    ✓ Extracted to temp directory")
-        except Exception as e:
-            print(f"    ✗ Error extracting archive: {e}")
-            return False
+def _scan_source(source: Path, jar: Path, report: Path, report_only: bool) -> bool:
+    # Let Python report the offending paths. JVM errors must always fail, even
+    # if RAT wrote a partial report or --report-only was requested.
+    command = [
+        "java",
+        "-jar",
+        str(jar),
+        "--counter-max",
+        "UNAPPROVED:-1",
+        "--output-style",
+        "xml",
+        "--output-file",
+        str(report),
+        "--input-exclude-file",
+        str(ROOT / ".rat-excludes"),
+        "--",
+        str(source),
+    ]
+    report.unlink(missing_ok=True)
+    result = subprocess.run(command, capture_output=True, text=True)
+    log = result.stdout + result.stderr
+    if result.returncode or "ERROR:" in log:
+        raise ValueError(f"RAT failed for {source.name} (status {result.returncode}): {log}")
+    return _check_rat_report(report, report_only)
 
-        # Locate .rat-excludes file
-        rat_excludes = ".rat-excludes"
-        if not os.path.exists(rat_excludes):
-            print(f"    ⚠️  Warning: {rat_excludes} not found, running without excludes")
-            rat_excludes = None
 
-        # Run RAT with XML output
-        print("  Running Apache RAT (XML format for parsing)...")
-        rat_cmd_xml = [
-            "java",
-            "-jar",
-            rat_jar_path,
-            "-x",  # XML output
-            "-d",
-            extract_dir,
-        ]
-        if rat_excludes:
-            rat_cmd_xml.extend(["-E", rat_excludes])
+def _check_legal_files(package: Path, read_file, *, wheel: bool = False) -> None:
+    """Compare the three standard legal files against their release inputs."""
+    for name in ("LICENSE", "NOTICE", "DISCLAIMER"):
+        reference = package / name
+        if name == "LICENSE":
+            if wheel and (package / "LICENSE-wheel").is_file():
+                reference = package / "LICENSE-wheel"
+            elif (package / "LICENSE-python").is_file():
+                reference = package / "LICENSE-python"
+        if read_file(name) != reference.read_bytes():
+            raise ValueError(f"{name} does not match {reference}")
 
-        try:
-            with open(rat_report_xml, "w", encoding="utf-8") as report_file:
-                result = subprocess.run(
-                    rat_cmd_xml,
-                    stdout=report_file,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    check=False,
-                )
 
-            if result.returncode != 0:
-                print(f"    ⚠️  RAT exited with code {result.returncode}")
+def _verify_wheel_licenses(wheel: Path, package: Path, prefix: str) -> None:
+    with zipfile.ZipFile(wheel) as archive:
+        names = archive.namelist()
 
-            print(f"    ✓ RAT XML report: {rat_report_xml}")
-        except Exception as e:
-            print(f"    ✗ Error running RAT (XML): {e}")
-            return False
+        def read_file(name: str) -> bytes:
+            member = f"{prefix}.dist-info/licenses/{name}"
+            if names.count(member) != 1:
+                raise ValueError(f"{wheel.name}: expected exactly one {member}")
+            return archive.read(member)
 
-        # Run RAT with plain text output
-        print("  Running Apache RAT (text format for review)...")
-        rat_cmd_txt = [
-            "java",
-            "-jar",
-            rat_jar_path,
-            "-d",
-            extract_dir,
-        ]
-        if rat_excludes:
-            rat_cmd_txt.extend(["-E", rat_excludes])
-
-        try:
-            with open(rat_report_txt, "w", encoding="utf-8") as report_file:
-                subprocess.run(
-                    rat_cmd_txt,
-                    stdout=report_file,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    check=False,
-                )
-            print(f"    ✓ RAT text report: {rat_report_txt}")
-        except Exception as e:
-            print(f"    ⚠️  Warning: Could not generate text report: {e}")
-
-        # Parse XML report
-        print("  Parsing RAT report...")
-        try:
-            tree = ET.parse(rat_report_xml)
-            root = tree.getroot()
-
-            # Find license issues
-            unapproved_licenses = []
-            unknown_licenses = []
-
-            for resource in root.findall(".//resource"):
-                name = resource.get("name", "unknown")
-
-                # Get license approval and family from child elements
-                license_approval_elem = resource.find("license-approval")
-                license_family_elem = resource.find("license-family")
-
-                license_approval = (
-                    license_approval_elem.get("name", "true")
-                    if license_approval_elem is not None
-                    else "true"
-                )
-                license_family = (
-                    license_family_elem.get("name", "") if license_family_elem is not None else ""
-                )
-
-                if license_approval == "false" or license_family == "Unknown license":
-                    if license_family == "Unknown license" or not license_family:
-                        unknown_licenses.append(name)
-                    else:
-                        unapproved_licenses.append(name)
-
-            # Report findings
-            total_files = len(root.findall(".//resource"))
-            issues_count = len(unapproved_licenses) + len(unknown_licenses)
-
-            print(f"    ✓ Scanned {total_files} files")
-            print(f"    ✓ Found {issues_count} files with license issues")
-
-            if issues_count > 0:
-                print("\n  ⚠️  License Issues Found:")
-
-                if unknown_licenses:
-                    print(f"\n    Unknown/Missing Licenses ({len(unknown_licenses)} files):")
-                    for file in unknown_licenses[:10]:
-                        print(f"      - {file}")
-                    if len(unknown_licenses) > 10:
-                        print(f"      ... and {len(unknown_licenses) - 10} more")
-
-                if unapproved_licenses:
-                    print(f"\n    Unapproved Licenses ({len(unapproved_licenses)} files):")
-                    for file in unapproved_licenses[:10]:
-                        print(f"      - {file}")
-                    if len(unapproved_licenses) > 10:
-                        print(f"      ... and {len(unapproved_licenses) - 10} more")
-
-                print("\n    📄 Reports saved:")
-                print(f"       - {rat_report_xml} (structured)")
-                print(f"       - {rat_report_txt} (human-readable)")
-
-                if report_only:
-                    print("\n  ℹ️  Report-only mode: continuing despite license issues")
-                    return True
-                else:
-                    print("\n  ❌ License check failed!")
-                    return False
-            else:
-                print("    ✅ All files have approved licenses")
-                print("\n    📄 Reports saved:")
-                print(f"       - {rat_report_xml} (structured)")
-                print(f"       - {rat_report_txt} (human-readable)")
-                return True
-
-        except Exception as e:
-            print(f"    ✗ Error parsing RAT report: {e}")
-            if report_only:
-                print("    ℹ️  Report-only mode: continuing despite parse error")
-                return True
-            return False
+        _check_legal_files(package, read_file, wheel=True)
 
 
 def verify_licenses(artifacts_dir: str, rat_jar_path: str, report_only: bool = False) -> bool:
-    """Verify licenses in all tar.gz artifacts using Apache RAT."""
-    _print_section("Verifying Licenses with Apache RAT")
+    """Check official source, PyPI sdist and wheel from a single package release."""
+    if __package__:
+        from .apache_release_helper import PACKAGE_CONFIGS
+    else:
+        from apache_release_helper import PACKAGE_CONFIGS
 
-    if not os.path.exists(artifacts_dir):
-        _fail(f"Artifacts directory not found: {artifacts_dir}")
+    directory = Path(artifacts_dir).resolve()
+    jar = Path(rat_jar_path).resolve()
+    if hashlib.sha256(jar.read_bytes()).hexdigest() != RAT_SHA256:
+        raise ValueError("Expected the official Apache RAT 0.18 JAR (SHA256 mismatch)")
+    sources = list(directory.glob("*-incubating-src.tar.gz"))
+    if len(sources) != 1:
+        raise ValueError(f"Expected one Apache source archive in {directory}")
+    source = sources[0]
+    name, version = source.name.removesuffix("-incubating-src.tar.gz").rsplit("-", 1)
+    packages = {config["name"]: ROOT / config["working_dir"] for config in PACKAGE_CONFIGS.values()}
+    if name not in packages:
+        raise ValueError(f"Unknown package: {name}")
+    package = packages[name]
+    prefix = f"{name.replace('-', '_')}-{version}"
+    sdist = directory / f"{prefix}.tar.gz"
+    wheel = directory / f"{prefix}-py3-none-any.whl"
+    if set(directory.glob("*.tar.gz")) != {source, sdist} or set(directory.glob("*.whl")) != {
+        wheel
+    }:
+        raise ValueError(f"Expected exactly {source.name}, {sdist.name} and {wheel.name}")
+    _verify_wheel_licenses(wheel, package, prefix)
+    valid = True
+    for path in (source, sdist):
+        with tempfile.TemporaryDirectory() as tmp, tarfile.open(path, "r:gz") as archive:
+            archive.extractall(tmp, filter="data")
+            entries = list(Path(tmp).iterdir())
+            if len(entries) != 1 or not entries[0].is_dir() or entries[0].is_symlink():
+                raise ValueError(f"Expected one top-level directory in {path.name}")
+            tree = entries[0]
 
-    if not rat_jar_path or not os.path.exists(rat_jar_path):
-        _fail(
-            f"Apache RAT JAR not found: {rat_jar_path}\nDownload from: https://creadur.apache.org/rat/download_rat.cgi"
-        )
+            def read_file(name: str, tree=tree, path=path) -> bytes:
+                if (tree / name).is_symlink() or not (tree / name).is_file():
+                    raise ValueError(f"Missing regular {name} in {path.name}")
+                return (tree / name).read_bytes()
 
-    # Check for java
-    if shutil.which("java") is None:
-        _fail("Java not found. Required for Apache RAT.")
-
-    # Find all tar.gz artifacts (not wheels)
-    all_files = [
-        f for f in os.listdir(artifacts_dir) if os.path.isfile(os.path.join(artifacts_dir, f))
-    ]
-    tar_artifacts = [f for f in all_files if f.endswith(".tar.gz")]
-
-    if not tar_artifacts:
-        print(f"⚠️  No tar.gz artifacts found in {artifacts_dir}")
-        return False
-
-    print(f"Found {len(tar_artifacts)} tar.gz artifact(s) to check:\n")
-
-    all_valid = True
-    for artifact_name in tar_artifacts:
-        artifact_path = os.path.join(artifacts_dir, artifact_name)
-
-        # Generate report name from artifact name
-        report_name = artifact_name.replace(".tar.gz", "").replace(".", "-")
-
-        if not _check_licenses_with_rat(artifact_path, rat_jar_path, report_name, report_only):
-            all_valid = False
-
-    return all_valid
+            _check_legal_files(package, read_file)
+            report = directory / f"rat-report-{path.name.removesuffix('.tar.gz')}.xml"
+            if not _scan_source(tree, jar, report, report_only):
+                valid = False
+    return valid
 
 
 # ============================================================================
@@ -587,22 +495,8 @@ def cmd_all(args) -> bool:
     signatures_ok = verify_signatures(args.artifacts_dir)
 
     # Step 2: Verify licenses
-    if args.rat_jar:
-        print("\n[2/2] Verifying licenses with Apache RAT...")
-        licenses_ok = verify_licenses(args.artifacts_dir, args.rat_jar, args.report_only)
-    else:
-        print("\n[2/2] Skipping license verification (no --rat-jar provided)")
-        licenses_ok = True
-
-    # Summary
-    _print_section("Verification Summary")
-
-    print("Results:")
-    print(f"  Signatures & Checksums: {'✅ PASS' if signatures_ok else '❌ FAIL'}")
-    print(
-        f"  License Compliance:     {'✅ PASS' if licenses_ok else '❌ FAIL' if args.rat_jar else '⊘ SKIPPED'}"
-    )
-
+    print("\n[2/2] Verifying licenses with Apache RAT...")
+    licenses_ok = verify_licenses(args.artifacts_dir, args.rat_jar, args.report_only)
     return signatures_ok and licenses_ok
 
 
@@ -712,9 +606,7 @@ Examples:
         default="dist",
         help="Directory containing artifacts (default: dist)",
     )
-    all_parser.add_argument(
-        "--rat-jar", help="Path to Apache RAT JAR file (optional for signatures-only)"
-    )
+    all_parser.add_argument("--rat-jar", required=True, help="Path to Apache RAT 0.18 JAR file")
     all_parser.add_argument(
         "--report-only",
         action="store_true",
