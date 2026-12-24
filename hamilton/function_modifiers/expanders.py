@@ -657,7 +657,9 @@ class extract_columns(base.SingleNodeNodeTransformer):
                 if self.fill_with is not None:
                     for col in column_names:
                         if col not in df_generated:
-                            registry.fill_with_scalar(df_generated, col, self.fill_with)
+                            df_generated = registry.fill_with_scalar(
+                                df_generated, col, self.fill_with
+                            )
                             assert col in df_generated
                 return df_generated
 
@@ -668,7 +670,9 @@ class extract_columns(base.SingleNodeNodeTransformer):
                 if self.fill_with is not None:
                     for col in column_names:
                         if col not in df_generated:
-                            registry.fill_with_scalar(df_generated, col, self.fill_with)
+                            df_generated = registry.fill_with_scalar(
+                                df_generated, col, self.fill_with
+                            )
                             assert col in df_generated
                 return df_generated
 

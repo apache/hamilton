@@ -28,6 +28,7 @@ from polars.testing import assert_frame_equal
 from sqlalchemy import create_engine
 
 from hamilton import ad_hoc_utils, driver, registry
+from hamilton.function_modifiers import extract_columns
 from hamilton.io.materialization import from_
 from hamilton.plugins.polars_lazyframe_extensions import (
     PolarsScanCSVReader,
@@ -437,3 +438,15 @@ def test_polars_spreadsheet(df: pl.LazyFrame, tmp_path: pathlib.Path) -> None:
     assert write_kwargs["include_header"] is True
     assert "raise_if_empty" in read_kwargs
     assert read_kwargs["raise_if_empty"] is True
+
+
+@pytest.mark.filterwarnings("ignore::polars.exceptions.PerformanceWarning")
+def test_extract_columns_fill_with() -> None:
+    @extract_columns("a", "b", fill_with=0)
+    def df() -> pl.LazyFrame:
+        return pl.LazyFrame({"a": [1, 2]})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+    result = dr.execute(["df", "b"])
+
+    assert result["df"].collect().to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}

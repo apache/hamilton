@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import asyncio
 import dataclasses
 import inspect
 import io
@@ -28,8 +29,8 @@ import polars.testing
 from packaging import version
 from sqlalchemy import create_engine
 
-from hamilton import ad_hoc_utils, driver, registry
-from hamilton.function_modifiers import load_from, save_to, source, value
+from hamilton import ad_hoc_utils, driver, node, registry
+from hamilton.function_modifiers import extract_columns, load_from, save_to, source, value
 from hamilton.io import utils
 from hamilton.io.materialization import from_, to
 
@@ -794,3 +795,26 @@ def test_polars_database_materializers_resolve_connection_types(
 
     assert saved["saved_orders"]["sql_metadata"]["rows"] == 2
     polars.testing.assert_frame_equal(result["orders_read"], df)
+
+
+@pytest.mark.parametrize("a", [[], [1], [1, 2, 3]])
+@pytest.mark.parametrize("fill", [0, "x"])
+def test_extract_columns_fill_with(a: list[int], fill: int | str) -> None:
+    @extract_columns("a", "b", fill_with=fill)
+    def df() -> pl.DataFrame:
+        return pl.DataFrame({"a": a}, schema={"a": pl.Int64})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+    result = dr.execute(["df", "b"])
+
+    assert result["df"].columns == ["a", "b"]
+    assert result["b"].to_list() == [fill] * len(a)
+
+
+def test_extract_columns_fill_with_async() -> None:
+    async def df() -> pl.DataFrame:
+        return pl.DataFrame({"a": [1, 2]})
+
+    df_node, _ = extract_columns("b", fill_with=0).transform_node(node.Node.from_fn(df), {}, df)
+
+    assert asyncio.run(df_node.callable()).to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}
