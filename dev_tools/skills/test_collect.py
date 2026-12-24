@@ -183,7 +183,7 @@ def test_coverage(monkeypatch, change, expected):
     ],
 )
 def test_stale(monkeypatch, info, run):
-    thread = {"isResolved": True}
+    thread = {"id": "thread-1", "isResolved": True}
     replay(monkeypatch, INFO, RUN, [], [1], [2], [3], page([thread], 1, threads=True), info, run)
     result = collect.pr(1751, True)
     assert result["gaps"] == ["file count", "stale PR or run data"]
@@ -249,6 +249,31 @@ def test_bad_pages(monkeypatch):
 
     for _ in range(2):
         assert collect.queue()[0]["partial"]
+
+
+def test_queue_count_changes_between_pages(monkeypatch):
+    replay(monkeypatch, page([row(1)], 3, True), page([row(2)], 2))
+    with pytest.raises(ValueError, match="count"):
+        collect.queue()
+
+
+def test_unknown_continuation(monkeypatch):
+    replay(monkeypatch, page([], 0, None))
+    with pytest.raises(ValueError, match="continuation"):
+        collect.queue()
+
+
+def test_duplicate_threads_across_pages(monkeypatch):
+    threads = [{"id": "thread-1"}]
+    replay(monkeypatch, page(threads, 2, True, threads=True), page(threads, 2, threads=True))
+    with pytest.raises(ValueError, match="duplicate"):
+        collect.pages(collect.THREADS, 1751)
+
+
+def test_duplicate_runs(monkeypatch):
+    replay(monkeypatch, {"total_count": 2, "workflow_runs": [{"id": 1}, {"id": 1}]})
+    with pytest.raises(ValueError, match="duplicate"):
+        collect.rest("actions/runs?", "workflow_runs")
 
 
 def test_rename_and_quarantine(monkeypatch):
