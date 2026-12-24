@@ -20,7 +20,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from verify_rebuild import compare
+from scripts.verify_rebuild import compare
 
 
 class RebuildTest(unittest.TestCase):
