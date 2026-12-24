@@ -52,7 +52,7 @@ def request(*args):
 def pages(connection, number=None):
     cursor = None
     rows = []
-    for _ in range(100):
+    for index in range(100):
         query = connection
         if number:
             query = f"pullRequest(number:{number}){{{query}}}"
@@ -68,10 +68,20 @@ def pages(connection, number=None):
             raise ValueError("incomplete GraphQL response")
         repo = data["data"]["repository"]
         page = repo["pullRequest"]["reviewThreads"] if number else repo["pullRequests"]
+        if index == 0:
+            total = page["totalCount"]
+        if page["totalCount"] != total:
+            raise ValueError("count changed")
         rows.extend(page["nodes"])
-        if not page["pageInfo"]["hasNextPage"]:
-            if len(rows) != page["totalCount"]:
-                raise ValueError("count changed")
+        more = page["pageInfo"]["hasNextPage"]
+        if not isinstance(more, bool):
+            raise ValueError("invalid continuation flag")
+        if not more:
+            if len(rows) != total:
+                raise ValueError("incomplete count")
+            field = "id" if number else "number"
+            if len({row[field] for row in rows}) != len(rows):
+                raise ValueError("duplicate PR or thread")
             return rows
         cursor = page["pageInfo"]["endCursor"]
         if not cursor:
@@ -86,10 +96,17 @@ def rest(path, key=None):
         batch = data[key] if key else data
         if not isinstance(batch, list):
             raise ValueError("invalid page")
+        if key:
+            if page == 1:
+                total = data["total_count"]
+            if data["total_count"] != total:
+                raise ValueError("run count changed")
         rows.extend(batch)
         if len(batch) < 100:
-            if key and data["total_count"] != len(rows):
+            if key and total != len(rows):
                 raise ValueError("incomplete runs")
+            if key and len({run["id"] for run in rows}) != len(rows):
+                raise ValueError("duplicate run")
             return rows
     raise ValueError("page limit")
 
@@ -148,8 +165,6 @@ def queue_paths(r):
 
 def queue():
     rows = pages(QUEUE)
-    if len({r["number"] for r in rows}) != len(rows):
-        raise ValueError("duplicate PR")
     for r in rows:
         n = r["number"]
         validate(n, r["headRefOid"], r["baseRefOid"])
