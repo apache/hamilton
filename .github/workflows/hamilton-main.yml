@@ -58,7 +58,7 @@ jobs:
             uv run prek run --all-files --hook-stage pre-merge-commit
 
         - name: Test skill helpers
-          run: uv run pytest -q dev_tools/skills
+          run: uv run --no-project --with pytest python -m pytest -q dev_tools/skills
 
   test:
     name: "Unit Tests"
