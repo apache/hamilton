@@ -25,9 +25,24 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
+from scripts import apache_release_helper
 from scripts import generate_announce_email as mail
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+@pytest.mark.parametrize("package", ["apache-hamilton", "apache-hamilton-ui"])
+def test_vote_identifies_source_and_python_filenames(package, capsys):
+    apache_release_helper.generate_email_template(package, "1.2.3", "4", "https://example.org/rc")
+    email = capsys.readouterr().out
+    normalized = package.replace("-", "_")
+    assert f"official Apache source archive:\n  {package}-1.2.3-incubating-src.tar.gz" in email
+    assert f"Python source distribution (sdist): {normalized}-1.2.3.tar.gz" in email
+    assert f"Python wheel: {normalized}-1.2.3-py3-none-any.whl" in email
+    for pep in ("PEP 625", "PEP 427", "PEP 440"):
+        assert pep in email
 
 
 class TestReleaseVotes(unittest.TestCase):
