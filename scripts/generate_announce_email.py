@@ -15,31 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Generate release announcement emails for Apache Hamilton packages.
-
-Produces two emails:
-  1. [RESULT][VOTE] email for dev@hamilton.apache.org (vote result)
-  2. [ANNOUNCE] email for user@hamilton.apache.org (release announcement)
-
-Usage:
-    python generate_announce_email.py --package hamilton --version 1.90.0 --rc 0 --tag apache-hamilton-v1.90.0-incubating-RC0
-    python generate_announce_email.py --package sdk --version 0.9.0 --rc 0 --tag apache-hamilton-sdk-v0.9.0-incubating-RC0
-"""
+"""Print a PPMC/IPMC result or public announcement draft. Never send mail."""
 
 import argparse
 import re
 import subprocess
-import sys
+from urllib.parse import urlsplit
 
 PACKAGE_DISPLAY_NAMES = {
-    "hamilton": "apache-hamilton",
-    "sdk": "apache-hamilton-sdk",
-    "lsp": "apache-hamilton-lsp",
-    "contrib": "apache-hamilton-contrib",
-    "ui": "apache-hamilton-ui",
-}
-
-PYPI_NAMES = {
     "hamilton": "apache-hamilton",
     "sdk": "apache-hamilton-sdk",
     "lsp": "apache-hamilton-lsp",
@@ -69,24 +52,37 @@ def linkify_prs(text: str) -> str:
 
 def get_commit_hash(tag: str) -> str:
     try:
-        return subprocess.check_output(["git", "rev-parse", tag]).decode().strip()
+        return (
+            subprocess.check_output(["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"])
+            .decode()
+            .strip()
+        )
     except subprocess.CalledProcessError:
         return "[INSERT COMMIT HASH]"
+
+
+def _previous_release(tag: str, package_key: str) -> str | None:
+    """Ignore other packages, RCs, the current release and future releases."""
+    package = PACKAGE_DISPLAY_NAMES[package_key]
+    prefix = f"{package}-v"
+    version = tuple(map(int, tag.removeprefix(prefix).split("-")[0].split(".")))
+    tags = subprocess.check_output(["git", "tag", "--list", prefix + "*-incubating"], text=True)
+    releases = {}
+    for candidate in tags.splitlines():
+        match = re.fullmatch(re.escape(prefix) + r"(\d+\.\d+\.\d+)-incubating", candidate)
+        if match:
+            numbers = tuple(map(int, match.group(1).split(".")))
+            if numbers < version:
+                releases[numbers] = candidate
+    return releases[max(releases)] if releases else None
 
 
 def get_new_contributors(tag: str, package_key: str) -> list[str]:
     """Find authors who contributed to this release but have no commits before the previous tag."""
     try:
-        all_tags = (
-            subprocess.check_output(["git", "tag", "--sort=-creatordate"]).decode().strip().split()
-        )
-        package_name = PACKAGE_DISPLAY_NAMES[package_key]
-        matching = [t for t in all_tags if t.startswith(package_name)]
-        if package_key == "hamilton":
-            matching += [t for t in all_tags if t.startswith("sf-hamilton-")]
-        if len(matching) < 2:
+        prev_tag = _previous_release(tag, package_key)
+        if not prev_tag:
             return []
-        prev_tag = matching[1]
 
         paths = PACKAGE_PATHS.get(package_key, [])
 
@@ -106,16 +102,8 @@ def get_new_contributors(tag: str, package_key: str) -> list[str]:
 def get_changes_since_last_tag(tag: str, package_key: str) -> list[str]:
     """Get notable commits between the previous tag and this one, filtered to package paths."""
     try:
-        all_tags = (
-            subprocess.check_output(["git", "tag", "--sort=-creatordate"]).decode().strip().split()
-        )
-        package_name = PACKAGE_DISPLAY_NAMES[package_key]
-        matching = [t for t in all_tags if t.startswith(package_name)]
-        if package_key == "hamilton":
-            matching += [t for t in all_tags if t.startswith("sf-hamilton-")]
-        if len(matching) >= 2:
-            prev_tag = matching[1]
-        else:
+        prev_tag = _previous_release(tag, package_key)
+        if not prev_tag:
             return ["[List key changes here]"]
 
         paths = PACKAGE_PATHS.get(package_key, [])
@@ -149,30 +137,59 @@ def get_changes_since_last_tag(tag: str, package_key: str) -> list[str]:
 
 
 def generate_vote_result_email(
-    package_key: str, version: str, rc: str, binding: int, nonbinding: int
+    package_key: str,
+    version: str,
+    rc: str,
+    *,
+    body: str,
+    thread: str,
+    binding: int,
+    against: int,
+    nonbinding: int,
+    nonbinding_against: int,
+    abstentions: int,
 ) -> str:
+    """Report one vote. Both approvals are needed before publication."""
+    if min(binding, against, nonbinding, nonbinding_against, abstentions) < 0:
+        raise ValueError("Vote counts must be nonnegative.")
+    if any(ch.isspace() for ch in thread):
+        raise ValueError("Use a single vote thread URL.")
+    url = urlsplit(thread)
+    if (
+        url.scheme != "https"
+        or url.netloc != "lists.apache.org"
+        or not re.fullmatch(r"/thread/[a-zA-Z0-9_-]+/?", url.path)
+    ):
+        raise ValueError("Use the https://lists.apache.org/thread/... link for this vote.")
+    address, voters = {
+        "ppmc": ("dev@hamilton.apache.org", "Hamilton PPMC"),
+        "ipmc": ("general@incubator.apache.org", "Incubator PMC"),
+    }[body]
     package_name = PACKAGE_DISPLAY_NAMES[package_key]
-    version_incubating = f"{version}-incubating"
-
-    return f"""\
-Subject: [RESULT][VOTE] Release Apache {PROJECT} - {package_name} {version_incubating} (RC{rc})
+    passed = binding >= 3 and binding > against
+    status = "passed" if passed else "did not pass"
+    followup = (
+        "We will confirm both approvals before publication."
+        if passed
+        else "We will address the feedback before proposing another candidate."
+    )
+    return f"""To: {address}
+Subject: [RESULT][VOTE] Release Apache Hamilton {package_name} {version}-incubating (RC{rc})
 
 Hi all,
 
-The vote to release Apache Hamilton {package_name} {version_incubating} (RC{rc})
-has passed with the following results:
+The {voters} vote on {package_name} {version}-incubating RC{rc} {status}.
 
-+1 (binding): {binding}
-+1 (non-binding): {nonbinding}
-+0: 0
--1: 0
+{voters} members in favor (+1): {binding}
+{voters} members opposed (-1): {against}
+Other votes in favor (+1): {nonbinding}
+Other votes opposed (-1): {nonbinding_against}
+Abstentions (0): {abstentions}
 
-The vote thread is here:
-[INSERT LINK TO VOTE THREAD]
+Vote thread: {thread}
+{followup}
 
-Thank you to everyone who voted and helped verify this release!
-
-We will proceed with finalizing the release.
+Thank you to everyone who voted and helped verify this release.
 
 On behalf of the Apache Hamilton PPMC,
 [Your Name]
@@ -183,7 +200,7 @@ def generate_announce_email(
     package_key: str, version: str, tag: str, changes: list[str], new_contributors: list[str]
 ) -> str:
     package_name = PACKAGE_DISPLAY_NAMES[package_key]
-    pypi_name = PYPI_NAMES[package_key]
+    pypi_name = PACKAGE_DISPLAY_NAMES[package_key]
     version_incubating = f"{version}-incubating"
     commit_hash = get_commit_hash(tag)
 
@@ -216,7 +233,7 @@ Install or upgrade via pip:
 
 The release is available at:
   - PyPI: https://pypi.org/project/{pypi_name}/{version}/
-  - Source: https://dist.apache.org/repos/dist/release/incubator/{PROJECT}/{package_name}/{version}/
+  - Source: https://downloads.apache.org/incubator/{PROJECT}/{package_name}/{version}/
   - Git tag: {tag} ({commit_hash})
   - GitHub: https://github.com/apache/{PROJECT}/releases/tag/{tag}
 
@@ -249,7 +266,7 @@ def generate_slack_message(
     package_key: str, version: str, tag: str, changes: list[str], new_contributors: list[str]
 ) -> str:
     package_name = PACKAGE_DISPLAY_NAMES[package_key]
-    pypi_name = PYPI_NAMES[package_key]
+    pypi_name = PACKAGE_DISPLAY_NAMES[package_key]
     version_incubating = f"{version}-incubating"
 
     changes_str = "\n".join(f"• {linkify_prs(c)}" for c in changes)
@@ -281,63 +298,66 @@ def main():
         help="Which package (hamilton, sdk, lsp, contrib, ui)",
     )
     parser.add_argument("--version", required=True, help="Release version (e.g., 1.90.0)")
-    parser.add_argument("--rc", required=True, help="RC number that passed (e.g., 0)")
-    parser.add_argument("--tag", required=True, help="Git tag for the release")
-    parser.add_argument(
-        "--binding-votes",
-        type=int,
-        default=3,
-        help="Number of binding +1 votes (default: 3)",
+    parser.add_argument("--rc", required=True, help="Numeric RC identifier")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--result", choices=["ppmc", "ipmc"], help="Draft one vote result")
+    mode.add_argument(
+        "--announce", action="store_true", help="Draft public announcements after publication"
     )
-    parser.add_argument(
-        "--nonbinding-votes",
-        type=int,
-        default=0,
-        help="Number of non-binding +1 votes (default: 0)",
-    )
+    parser.add_argument("--vote-thread")
+    for name in (
+        "binding-votes",
+        "binding-against",
+        "nonbinding-votes",
+        "nonbinding-against",
+        "abstentions",
+    ):
+        parser.add_argument(f"--{name}", type=int)
     args = parser.parse_args()
-
-    # Validate the tag exists
-    try:
-        subprocess.check_output(["git", "rev-parse", args.tag], stderr=subprocess.DEVNULL)
-    except subprocess.CalledProcessError:
-        print(f"Error: Git tag '{args.tag}' not found.")
-        sys.exit(1)
-
-    # Warn if tag is reachable from main (it shouldn't include un-voted commits)
-    is_on_main = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", args.tag, "main"],
-        capture_output=True,
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version) or not re.fullmatch(
+        r"[0-9]+", args.rc
+    ):
+        parser.error("Expected a three-part version and numeric RC.")
+    counts = (
+        args.binding_votes,
+        args.binding_against,
+        args.nonbinding_votes,
+        args.nonbinding_against,
+        args.abstentions,
     )
-    if is_on_main.returncode != 0:
-        print(
-            f"Note: Tag '{args.tag}' is not on main (expected for a release branch).\n"
-            f"      Changelog will only include commits reachable from the tag.\n"
-        )
-
-    changes = get_changes_since_last_tag(args.tag, args.package)
-    new_contributors = get_new_contributors(args.tag, args.package)
-
-    separator = "=" * 80
-
-    print(f"\n{separator}")
-    print("  EMAIL 1: Vote Result (send to dev@hamilton.apache.org)")
-    print(f"{separator}\n")
-    print(
-        generate_vote_result_email(
-            args.package, args.version, args.rc, args.binding_votes, args.nonbinding_votes
-        )
-    )
-
-    print(f"\n{separator}")
-    print("  EMAIL 2: Release Announcement (send to user@hamilton.apache.org)")
-    print(f"{separator}\n")
-    print(generate_announce_email(args.package, args.version, args.tag, changes, new_contributors))
-
-    print(f"\n{separator}")
-    print("  SLACK: Release Announcement (copy-paste to Slack)")
-    print(f"{separator}\n")
-    print(generate_slack_message(args.package, args.version, args.tag, changes, new_contributors))
+    if args.result:
+        if not args.vote_thread or None in counts:
+            parser.error("--result requires --vote-thread and all five counts, including zeros.")
+        try:
+            print(
+                generate_vote_result_email(
+                    args.package,
+                    args.version,
+                    args.rc,
+                    body=args.result,
+                    thread=args.vote_thread,
+                    binding=args.binding_votes,
+                    against=args.binding_against,
+                    nonbinding=args.nonbinding_votes,
+                    nonbinding_against=args.nonbinding_against,
+                    abstentions=args.abstentions,
+                )
+            )
+        except ValueError as error:
+            parser.error(str(error))
+        return
+    if args.vote_thread or any(count is not None for count in counts):
+        parser.error("Use --result for vote tallies.")
+    final_tag = f"{PACKAGE_DISPLAY_NAMES[args.package]}-v{args.version}-incubating"
+    rc_tag = f"{final_tag}-RC{args.rc}"
+    for tag in (rc_tag, final_tag):
+        if get_commit_hash(tag) == "[INSERT COMMIT HASH]":
+            parser.error(f"Missing release tag: {tag}")
+    changes = get_changes_since_last_tag(rc_tag, args.package)
+    contributors = get_new_contributors(rc_tag, args.package)
+    print(generate_announce_email(args.package, args.version, final_tag, changes, contributors))
+    print("\nSlack draft\n")
+    print(generate_slack_message(args.package, args.version, final_tag, changes, contributors))
 
 
 if __name__ == "__main__":

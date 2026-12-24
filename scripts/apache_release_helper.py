@@ -335,10 +335,12 @@ release candidate {rc_num}.
 This release includes the following changes (see CHANGELOG for details):
 - [List key changes here]
 
-The artifacts for this release candidate can be found at:
+The official source is {package_name}-{version}-incubating-src.tar.gz.
+SVN also retains the Python sdist and wheel under their PyPI filenames.
+All three files, their signatures and SHA512 checksums are available at:
 {svn_url}
 
-The Git tag to be voted upon is:
+The corresponding Git tag is:
 {tag}
 
 The release hash is:
@@ -352,8 +354,8 @@ https://downloads.apache.org/incubator/{PROJECT_SHORT_NAME}/KEYS
 
 Please download, verify, and test the release candidate.
 
-For testing, please run some of the examples, scripts/qualify.sh has
-a sampling of them to run.
+Follow the voter instructions for this candidate:
+https://github.com/apache/hamilton/blob/{tag}/scripts/README.md#for-voters-verifying-a-release
 
 The vote will run for a minimum of 72 hours.
 Please vote:

@@ -16,7 +16,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Fully self-contained verification of apache-hamilton-contrib.
+# Release verification of apache-hamilton-contrib.
 # Downloads from SVN (or uses local artifacts), verifies signatures,
 # checks licenses, builds from source, and runs functional tests.
 #
@@ -28,114 +28,19 @@
 
 set -euo pipefail
 
-VERSION="${1:-}"
-RC="${2:-}"
-ARTIFACTS_DIR="${3:-}"
+source "$(dirname "$0")/../verify_candidate.sh"
+verify_hamilton_candidate contrib "$@"
 
-if [ -z "$VERSION" ] || [ -z "$RC" ]; then
-    echo "Usage: $0 <version> <rc> [artifacts_dir]"
-    exit 1
-fi
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-
-# Check prerequisites
-for cmd in gpg java uv svn; do
-    if ! command -v "$cmd" > /dev/null 2>&1; then
-        echo "ERROR: $cmd is required but not found. Please install it."
-        exit 1
-    fi
-done
-PACKAGE="apache-hamilton-contrib"
-SRC_TAR="${PACKAGE}-${VERSION}-incubating-src.tar.gz"
-WHEEL="apache_hamilton_contrib-${VERSION}-py3-none-any.whl"
-
-echo "=== Verifying ${PACKAGE} ${VERSION}-RC${RC} ==="
-
-# --- Step 1: Get artifacts ---
-if [ -z "$ARTIFACTS_DIR" ]; then
-    ARTIFACTS_DIR="/tmp/verify-contrib-artifacts-$$"
-    echo "Downloading from SVN..."
-    svn export -q "https://dist.apache.org/repos/dist/dev/incubator/hamilton/${PACKAGE}/${VERSION}-RC${RC}/" "$ARTIFACTS_DIR"
-fi
-
-# Resolve to an absolute path: later steps cd into /tmp, which would break
-# a relative artifacts dir.
-ARTIFACTS_DIR="$(cd "$ARTIFACTS_DIR" && pwd)"
-
-echo "Artifacts: $ARTIFACTS_DIR"
-ls "$ARTIFACTS_DIR"/*.tar.gz "$ARTIFACTS_DIR"/*.whl 2>/dev/null || { echo "ERROR: No artifacts found"; exit 1; }
-
-# --- Step 2: GPG signatures ---
-echo ""
-echo "--- Verifying GPG signatures ---"
-curl -sO https://downloads.apache.org/incubator/hamilton/KEYS
-gpg --import KEYS 2>/dev/null || true
-
-for artifact in "$ARTIFACTS_DIR"/*.tar.gz "$ARTIFACTS_DIR"/*.whl; do
-    [ -f "$artifact" ] || continue
-    if gpg --verify "${artifact}.asc" "$artifact" 2>&1 | grep -q "Good signature"; then
-        echo "  ✓ GPG OK: $(basename "$artifact")"
-    else
-        echo "  ✗ GPG FAILED: $(basename "$artifact")"
-        exit 1
-    fi
-done
-
-# --- Step 3: SHA512 checksums ---
-echo ""
-echo "--- Verifying SHA512 checksums ---"
-for artifact in "$ARTIFACTS_DIR"/*.tar.gz "$ARTIFACTS_DIR"/*.whl; do
-    [ -f "$artifact" ] || continue
-    expected=$(cat "${artifact}.sha512")
-    actual=$(shasum -a 512 "$artifact" | awk '{print $1}')
-    if [ "$expected" = "$actual" ]; then
-        echo "  ✓ SHA512 OK: $(basename "$artifact")"
-    else
-        echo "  ✗ SHA512 MISMATCH: $(basename "$artifact")"
-        exit 1
-    fi
-done
-
-# --- Step 4: Apache RAT license check ---
-echo ""
-echo "--- Checking license headers (Apache RAT) ---"
-RAT_JAR="${RAT_JAR:-$ARTIFACTS_DIR/apache-rat-0.18.jar}"
-if [ ! -f "$RAT_JAR" ]; then
-    curl -fsSL -o "$RAT_JAR" https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
-fi
-uv run --no-project python "${SCRIPT_DIR}/../verify_apache_artifacts.py" licenses \
-    --rat-jar "$RAT_JAR" --artifacts-dir "$ARTIFACTS_DIR"
-
-# --- Step 5: Build from source ---
-echo ""
-echo "--- Building from source ---"
-build_dir="/tmp/build-contrib-$$"
-mkdir -p "$build_dir"
-tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$build_dir"
-src_dir=$(ls -d ${build_dir}/*/ | head -1)
-if (cd "$src_dir" && uv run --no-project --with flit --with twine python \
-        scripts/apache_release_helper.py --rebuild --package contrib "$VERSION" "$RC"); then
-    echo "  ✓ Built from source successfully"
-else
-    echo "  ✗ Build from source failed"
-    rm -rf "$build_dir"
-    exit 1
-fi
-rm -rf "$build_dir"
-
-# --- Step 6: Functional verification ---
+# Functional verification of the signed wheel outside the checkout
 echo ""
 echo "--- Functional verification ---"
-VENV_DIR="/tmp/verify-contrib-func-$$"
-uv venv "$VENV_DIR" --python 3.12 -q
+VENV_DIR="$WORK_DIR/venv"
+uv venv "$VENV_DIR" --python "$PYTHON_VERSION" -q
 source "$VENV_DIR/bin/activate"
-cd /tmp  # prevent '' in sys.path from resolving local hamilton checkout
+cd "$WORK_DIR"  # prevent '' in sys.path from resolving local hamilton checkout
 
 uv pip install -q "$ARTIFACTS_DIR/$WHEEL" apache-hamilton
 
-# Run from /tmp to avoid CWD shadowing the installed hamilton package
-cd /tmp
 
 python -c "import importlib.metadata; assert importlib.metadata.version('apache-hamilton-contrib') == '${VERSION}'"
 echo "  ✓ Version correct"
