@@ -4,7 +4,7 @@ Dynamic DAGs/Parallel Execution
 There are two approaches to parallel execution in Apache Hamilton:
 
 1. Using an adapter that submits each node/function to a system that handles execution, e.g. ray, dask, async, or a threadpool.
-2. Using the `Parallelizable[]` and `Collect[]` types + delegating to an executor.
+2. Using the ``Parallelizable[]`` and ``Collect[]`` types + delegating to an executor.
 
 Using an Adapter
 ================
@@ -31,7 +31,7 @@ To make use of this, the general pattern is you apply an adapter to the driver a
 
     dr.execute(["my_variable"], inputs={...}, overrides={...})
 
-The code above will execute the DAG submitting to a `ThreadPoolExecutor` (see :doc:`../reference/graph-adapters/ThreadPoolFutureAdapter`),
+The code above will execute the DAG submitting to a ``ThreadPoolExecutor`` (see :doc:`../reference/graph-adapters/ThreadPoolFutureAdapter`),
 which is great if you're doing a lot of I/O bound work, e.g. making API calls, reading from a database, etc.
 
 See this `Threadpool based example <https://github.com/apache/hamilton/blob/main/examples/parallelism/lazy_threadpool_execution/>`_ for a complete example.
@@ -39,8 +39,8 @@ See this `Threadpool based example <https://github.com/apache/hamilton/blob/main
 Other adapters, e.g. Ray :doc:`../reference/graph-adapters/RayGraphAdapter`, Dask :doc:`../reference/graph-adapters/DaskGraphAdapter`, etc... will submit to their respective executors, but will involve object serialization
 (see caveats below).
 
-Using the `Parallelizable[]` and `Collect[]` types
-==================================================
+Using the ``Parallelizable[]`` and ``Collect[]`` types
+======================================================
 
 
 Apache Hamilton now has pluggable execution, which allows for the following:
@@ -48,20 +48,20 @@ Apache Hamilton now has pluggable execution, which allows for the following:
 1. Grouping of nodes into "tasks" (discrete execution unit between serialization boundaries)
 2. Executing the tasks in parallel, using any executor of your choice
 
-You can run this executor using the `Builder`, a utility class that allows you to build a driver piece by piece.
-Note that you currently have to call `enable_dynamic_execution(allow_experimental_mode=True)`
-which will toggle it to use the `V2` executor. Then, you can:
+You can run this executor using the ``Builder``, a utility class that allows you to build a driver piece by piece.
+Note that you currently have to call ``enable_dynamic_execution(allow_experimental_mode=True)``
+which will toggle it to use the ``V2`` executor. Then, you can:
 
 1. Add task executors to specify how to run the tasks
 2. Add node grouping strategies
 3. Add modules to crawl for functions
 4. Add a results builder to shape the results
 
-Either constructing the driver, or using the builder and `not` calling `enable_dynamic_execution` will give you the standard executor.
-We highly recommend you use the builder pattern -- while the constructor of the `Driver` will be fully
+Constructing the driver directly or using the builder without ``enable_dynamic_execution`` gives you the standard executor.
+We highly recommend you use the builder pattern -- while the constructor of the ``Driver`` will be fully
 backwards compatible according to the rules of semantic versioning, we may change it in the future (for 2.0).
 
-Note that the new executor is required to handle dynamic creation of nodes (E.G. using `Parallelizable[]` and `Collect[]`.
+Enable dynamic execution to use ``Parallelizable[]`` and ``Collect[]``.
 
 Let's look at an example of the driver:
 
@@ -84,10 +84,10 @@ Let's look at an example of the driver:
 
     dr.execute(["my_variable"], inputs={...}, overrides={...})
 
-Note that we set a `remote` executor, and a local executor. While you can bypass this and instead set an `execution_manager`
-in the builder call (see :doc:`../reference/drivers/Driver` for documentation on the `Builder`),this goes along with the default grouping strategy,
-which is to place each node in its own group, except for
-dynamically generated (`Parallelizable[]`) blocks, which are each made into one group, and executed locally.
+The example sets a local and a remote executor. You can also supply an ``execution_manager``
+through the :doc:`Builder <../reference/drivers/Driver>`. The default grouping strategy
+groups the per-item nodes in a ``Parallelizable[]`` block into one task and gives each
+remaining node its own task.
 
 Thus, when you write a DAG like this (a simple map-reduce pattern):
 
@@ -100,7 +100,7 @@ Thus, when you write a DAG like this (a simple map-reduce pattern):
             yield url_
 
     def url_loaded(url: str) -> str:
-        return _load(urls)
+        return _load(url)
 
     def counts(url_loaded: str) -> int:
         return len(url_loaded.split(" "))
@@ -108,14 +108,21 @@ Thus, when you write a DAG like this (a simple map-reduce pattern):
     def total_words(counts: Collect[int]) -> int:
         return sum(counts)
 
-The block containing `counts` and `url_loaded` will get marked as one task, repeated for each URL in url_loaded,
-and run on the remote executor (which in this case is the `ThreadPoolExecutor`).
+The block containing ``counts`` and ``url_loaded`` runs as one task per URL yielded by
+``url`` on the remote executor.
+
+With the default dynamic grouping strategy, request the ``Collect[]`` output to return
+results computed per URL. For this example, ``dr.execute(["counts"])`` raises ``ValueError`` before
+any node runs, even if you also request ``total_words``. Drop ``counts`` from the request
+and use ``dr.execute(["total_words"])`` for the total. To save the total, set the
+materializer's ``dependencies=["total_words"]``. To get the individual counts,
+return ``list(counts)`` from your ``Collect[]`` function and request its output.
 
 Note that we currently have the following caveats:
 
-1. No nested `Parallelizable[]`/`Collect[]` blocks -- we only allow one level of parallelization
-2. Serialization for `Multiprocessing` is suboptimal -- we currently use the default `pickle` serializer, which breaks with certain cases. Ray, Dask, etc... all work well, and we plan to add support for joblib + cloudpickle serialization.
-3. `Collect[]` input types are limited to one per function -- this is another caveat that we intend to get rid of, but for now you'll want to concat/put into one function before collecting.
+1. No nested ``Parallelizable[]``/``Collect[]`` blocks -- we only allow one level of parallelization
+2. Serialization for ``Multiprocessing`` is suboptimal -- we currently use the default ``pickle`` serializer, which breaks with certain cases. Ray, Dask, etc... all work well, and we plan to add support for joblib + cloudpickle serialization.
+3. ``Collect[]`` input types are limited to one per function -- this is another caveat that we intend to get rid of, but for now you'll want to concat/put into one function before collecting.
 
 Known Caveats
 =============
@@ -134,7 +141,7 @@ Solution:
 * Make sure that your objects are serializable.
 * If you're using a library that doesn't support serialization, then one option is to have Apache Hamilton instantiate
   the object in each parallel block. You can do this by making the code depend on something within the parallel block.
-* Another option is write a custom wrapper function that uses `__set_state__` and `__get_state__` to serialize and deserialize the object.
+* Another option is to define ``__getstate__`` and ``__setstate__`` on the class to serialize and deserialize the object.
 * See `this issue <https://github.com/apache/hamilton/issues/743>`_ for details and possible features to make
   this simpler to deal with.
 
@@ -227,7 +234,7 @@ So the following code WILL NOT WORK:
         print(ans["all_agg"])
 
 
-To fix this, (this is documented in this `issue <https://github.com/apache/hamilton/issues/742>`_) you can either create a new function that combines the two `Collect[]` calls that could be combined with
+To fix this, (this is documented in this `issue <https://github.com/apache/hamilton/issues/742>`_) you can either create a new function that combines the two ``Collect[]`` calls that could be combined with
 :doc:`@config.when <../reference/decorators/config_when>`.
 
 .. code-block:: python
