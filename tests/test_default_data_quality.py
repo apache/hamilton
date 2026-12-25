@@ -289,3 +289,15 @@ def test_that_all_validators_with_the_same_arg_have_the_same_name():
             f"The following args have multiple classes with different corresponding names. "
             f"Validators with the same arg must all have the same name: {conflicting}"
         )
+
+
+@pytest.mark.parametrize("dtype", ["float64", "Float64", "Int64"])
+def test_range_validator_counts_missing_values_as_out_of_range(dtype):
+    validator = default_validators.DataInRangeValidatorPandasSeries(
+        range=(0, 10), importance="warn"
+    )
+    result = validator.validate(pd.Series([0, None, 10, 11], dtype=dtype))
+    assert not result.passes
+    assert result.diagnostics["in_range"] == 2
+    assert result.diagnostics["out_range"] == 2
+    assert not validator.validate(pd.Series([None], dtype=dtype)).passes
