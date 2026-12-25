@@ -23,3 +23,11 @@ original_script\.py
 
 # PKG-INFO (generated metadata)
 PKG-INFO
+
+# UI lockfile, tool inputs and image assets
+uv\.lock
+\.eslintignore
+\.prettierignore
+\.env\.local
+logo_with_text\.svg
+logo\.svg

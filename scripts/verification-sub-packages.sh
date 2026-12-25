@@ -26,7 +26,7 @@
 #   4. Building from source tarballs
 #   5. Running functional verification for each package
 #
-# Prerequisites: svn, gpg, java (for RAT), uv, curl, flit
+# Prerequisites: svn, gpg, java (for RAT), uv, curl, node, npm
 #
 # Usage:
 #   ./verification-sub-packages.sh <rc>
@@ -107,64 +107,19 @@ for key in sdk ui lsp contrib; do
 done
 
 # =============================================================================
-section "Step 3: Checking License Headers (Apache RAT)"
-# =============================================================================
-
-if [ ! -f "apache-rat-0.15.jar" ]; then
-    curl -sO https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
-fi
-
-for key in sdk ui lsp contrib; do
-    src_tar=$(ls ${WORK_DIR}/${key}/*-src.tar.gz 2>/dev/null | head -1)
-    echo "--- ${PKG_NAMES[$key]} ---"
-    extract_dir="/tmp/rat-$$-${key}"
-    mkdir -p "$extract_dir"
-    tar xzf "$src_tar" -C "$extract_dir"
-    unknown=$(java -jar apache-rat-0.15.jar -d "$extract_dir" 2>&1 | grep -c "!?????" || true)
-    if [ "$unknown" -eq 0 ]; then
-        echo "  ✓ All files have approved licenses"
-    else
-        echo "  ✗ ${unknown} file(s) missing license headers"
-        java -jar apache-rat-0.15.jar -d "$extract_dir" 2>&1 | grep "!?????"
-        exit 1
-    fi
-    rm -rf "$extract_dir"
-done
-
-# =============================================================================
-section "Step 4: Building from Source"
-# =============================================================================
-
-for key in sdk ui lsp contrib; do
-    src_tar=$(ls ${WORK_DIR}/${key}/*-src.tar.gz 2>/dev/null | head -1)
-    echo "--- ${PKG_NAMES[$key]} ---"
-    extract_dir="/tmp/build-$$-${key}"
-    mkdir -p "$extract_dir"
-    tar xzf "$src_tar" -C "$extract_dir"
-    build_dir=$(ls -d ${extract_dir}/*/ | head -1)
-    if (cd "$build_dir" && flit build --no-use-vcs) 2>&1 | grep -q "Built wheel"; then
-        echo "  ✓ Built from source"
-    else
-        echo "  ✗ Build failed"
-        exit 1
-    fi
-    rm -rf "$extract_dir"
-done
-
-# =============================================================================
-section "Step 5: Functional Verification"
-# =============================================================================
+section "Package checks: RAT, source rebuilds and functional verification"
+# Run legal-file checks and rebuilds through each package verifier exactly once.
 
 echo "Running individual package verification scripts..."
 echo ""
 
-bash "${SCRIPT_DIR}/verify-sub-packages/verify_sdk.sh" "$SDK_VERSION" "${WORK_DIR}/sdk"
+bash "${SCRIPT_DIR}/verify-sub-packages/verify_sdk.sh" "$SDK_VERSION" "$RC" "${WORK_DIR}/sdk"
 echo ""
-bash "${SCRIPT_DIR}/verify-sub-packages/verify_ui.sh" "$UI_VERSION" "${WORK_DIR}/ui"
+bash "${SCRIPT_DIR}/verify-sub-packages/verify_ui.sh" "$UI_VERSION" "$RC" "${WORK_DIR}/ui"
 echo ""
-bash "${SCRIPT_DIR}/verify-sub-packages/verify_lsp.sh" "$LSP_VERSION" "${WORK_DIR}/lsp"
+bash "${SCRIPT_DIR}/verify-sub-packages/verify_lsp.sh" "$LSP_VERSION" "$RC" "${WORK_DIR}/lsp"
 echo ""
-bash "${SCRIPT_DIR}/verify-sub-packages/verify_contrib.sh" "$CONTRIB_VERSION" "${WORK_DIR}/contrib"
+bash "${SCRIPT_DIR}/verify-sub-packages/verify_contrib.sh" "$CONTRIB_VERSION" "$RC" "${WORK_DIR}/contrib"
 
 # =============================================================================
 section "All Checks Passed!"

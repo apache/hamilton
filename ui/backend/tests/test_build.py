@@ -33,13 +33,8 @@ else:
 
 
 def get_project_root():
-    """Get the project root directory (hamilton/)."""
-    current = Path(__file__).resolve().parent
-    while current.name != "hamilton":
-        current = current.parent
-        if current == current.parent:  # Reached filesystem root
-            raise RuntimeError("Could not find project root (hamilton/)")
-    return current
+    """The root of either a checkout or an extracted UI source release."""
+    return Path(__file__).resolve().parents[3]
 
 
 def get_ui_backend_dir():
@@ -60,7 +55,7 @@ class TestBuildDirectory:
         build_dir = get_build_dir()
         assert build_dir.exists(), (
             f"Build directory does not exist at {build_dir}. "
-            "Run 'hamilton-admin-build-ui' to build the frontend."
+            "Run 'python -m ui.admin build-ui' to build the frontend."
         )
         assert build_dir.is_dir(), f"Build path exists but is not a directory: {build_dir}"
 

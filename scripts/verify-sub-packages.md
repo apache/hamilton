@@ -81,25 +81,14 @@ See `examples/hamilton_ui/` — the same example above.
 
 ### Building from source (requires Node.js + npm)
 
-The UI package includes compiled frontend assets. When building from source,
-you must build the frontend first:
+Run this in the verified official source tree, which includes both the
+backend and frontend. The helper uses the committed npm lockfile, builds
+the frontend, generates its third-party attributions and builds the wheel.
 
 ```bash
-cd ui/frontend
-npm install
-npm run build
-
-# Copy built assets to the backend package
-rm -rf ../backend/hamilton_ui/build
-cp -r dist/ ../backend/hamilton_ui/build/
-
-# Now build the wheel
-cd ../backend
-uvx flit build --no-use-vcs
+uv run --no-project --with flit --with twine python scripts/apache_release_helper.py \
+    --rebuild --package ui "$UI_VERSION" "$RC"
 ```
-
-The release script (`scripts/apache_release_helper.py --package ui`) handles
-this automatically.
 
 ### Install and verify
 
