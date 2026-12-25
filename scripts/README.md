@@ -151,6 +151,9 @@ RAT 0.18 on both tarballs and rebuild from the official source. Rebuilds
 run in a separate directory. The verifier compares sdist bytes and every
 wheel member including `RECORD`, ignoring ZIP container timestamps.
 
+The core verifier installs test dependencies with `--no-sources` because the
+archive excludes the sibling projects referenced by `tool.uv.sources`.
+
 ```bash
 # Core
 scripts/verification-script.sh "$VERSION" "$RC"
