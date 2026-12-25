@@ -113,7 +113,7 @@ echo "--- Building from source ---"
 build_dir="/tmp/build-sdk-$$"
 mkdir -p "$build_dir"
 tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$build_dir"
-src_dir=$(ls -d ${build_dir}/*/ | head -1)
+src_dir="$build_dir/${SRC_TAR%.tar.gz}"
 if (cd "$src_dir" && uv run --no-project --with flit --with twine python \
         scripts/apache_release_helper.py --rebuild --package sdk "$VERSION" "$RC"); then
     echo "  ✓ Built from source successfully"
