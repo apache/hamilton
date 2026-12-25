@@ -205,6 +205,19 @@ def hash_bytes(obj, *args, **kwargs) -> str:
     return _hash_bytes(b"bytes:" + obj)
 
 
+def _container_class(obj) -> bytes:
+    """Get the prefix that identifies the class of a container in its hash.
+
+    Standard containers don't have one, so a list and a tuple with the same
+    elements have the same hash. Other classes, such as a ``NamedTuple``, can
+    behave differently with the same elements.
+    """
+    cls = type(obj)
+    if cls.__module__ in ("builtins", "collections"):
+        return b""
+    return f"{cls.__module__}.{cls.__qualname__}:".encode()
+
+
 @hash_value.register(Sequence)
 def hash_sequence(obj, *args, depth: int = 0, **kwargs) -> str:
     """Hash each object of the sequence.
@@ -218,7 +231,7 @@ def hash_sequence(obj, *args, depth: int = 0, **kwargs) -> str:
     if UNHASHABLE in hashed_elems:
         return UNHASHABLE
     buffer = b"".join(elem.encode() for elem in hashed_elems)
-    return _hash_bytes(buffer)
+    return _hash_bytes(_container_class(obj) + buffer)
 
 
 def hash_unordered_mapping(obj, *args, depth: int = 0, **kwargs) -> str:
@@ -248,7 +261,7 @@ def hash_unordered_mapping(obj, *args, depth: int = 0, **kwargs) -> str:
     buffer = b"".join(
         key.encode() + value.encode() for key, value in sorted(hashed_mapping.items())
     )
-    return _hash_bytes(buffer)
+    return _hash_bytes(_container_class(obj) + buffer)
 
 
 @hash_value.register(Mapping)
@@ -281,7 +294,7 @@ def hash_mapping(obj, *, ignore_order: bool = True, depth: int = 0, **kwargs) ->
         if key_hash == UNHASHABLE or value_hash == UNHASHABLE:
             return UNHASHABLE
         parts.append(key_hash.encode() + value_hash.encode())
-    return _hash_bytes(b"".join(parts))
+    return _hash_bytes(_container_class(obj) + b"".join(parts))
 
 
 @hash_value.register(Set)
@@ -297,7 +310,7 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
         return UNHASHABLE
     sorted_hashes = sorted(hashed_elems)
     buffer = b"".join(hash.encode() for hash in sorted_hashes)
-    return _hash_bytes(buffer)
+    return _hash_bytes(_container_class(obj) + buffer)
 
 
 @hash_value.register(h_databackends.AbstractPandasDataFrame)
