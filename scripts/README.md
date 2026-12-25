@@ -76,7 +76,7 @@ We recommend using [uv](https://docs.astral.sh/uv/) for Python environment manag
 
 - Python 3.11+
 - `uv` ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
-- The build and upload tools in the `release` dependency group of `pyproject.toml`, installed below with `uv sync --group release`
+- The build and upload tools in the `release` dependency group of `pyproject.toml`
 - GPG key configured for signing
 - Node.js + npm for UI builds (only needed for the `ui` package)
 - Apache RAT jar for license checking (optional, for verification)
@@ -87,7 +87,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Create a virtual environment with build dependencies
 uv venv --python 3.11
-uv sync --group release
+uv pip install --group release --no-sources
+source .venv/bin/activate
 
 # Verify GPG setup
 gpg --list-secret-keys
@@ -96,8 +97,10 @@ gpg --list-secret-keys
 export GPG_TTY=$(tty)
 ```
 
-Note: all commands below use `uv run` which automatically activates the `.venv` environment.
-If you prefer, you can instead `source .venv/bin/activate` and omit the `uv run` prefix.
+Run the release commands in the activated environment. This installs only
+the release tools without creating a root `uv.lock`. Project-mode `uv run`
+or `uv sync` can create that file, which blocks signing and tagging in a
+checkout where the lockfile is untracked.
 
 ## Building a Release
 
@@ -114,7 +117,7 @@ By default the helper builds the official Apache source, sdist and wheel in
 the package's `dist/` directory. It does not sign, create a tag or upload.
 
 ```bash
-uv run python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
 ```
 
 Each invocation builds fresh artifacts. Add `--sign` for GPG signatures and
@@ -125,7 +128,7 @@ Only after local verification, explicitly stage the signed candidate on SVN.
 This requires `--sign`, an Apache ID and either the matching tag or `--tag`.
 
 ```bash
-uv run python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
 ```
 
 ### After the Vote Passes
@@ -165,7 +168,7 @@ For a package other than `hamilton`, the release script wrote its artifacts to `
 
 ```bash
 PACKAGE_UNDERSCORE=$(echo ${PACKAGE} | tr '-' '_')
-uv run twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
+twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
 ```
 
 #### 3. Build and upload the redirect package
@@ -175,10 +178,10 @@ Each `apache-hamilton*` package keeps its old `sf-hamilton*` name on PyPI as a t
 Each redirect's directory, `${REDIRECT}-redirect/`, contains a `pyproject.toml.template` with placeholders for the version, the supported Python versions and the name of the package it redirects to. Its build script renders `pyproject.toml` from it with `scripts/render_redirect_pyproject.py`, which fills in the version you pass and copies the supported Python versions and every extra from `${PACKAGE}`'s `pyproject.toml`. It stops if that version is not the one `${PACKAGE}`'s `pyproject.toml` declares, so build it from the release's checkout. It then builds and validates the package:
 
 ```bash
-uv run ${REDIRECT}-redirect/build.sh ${VERSION}
+${REDIRECT}-redirect/build.sh ${VERSION}
 
 # Upload
-uv run twine upload ${REDIRECT}-redirect/dist/$(echo ${REDIRECT} | tr '-' '_')-${VERSION}*
+twine upload ${REDIRECT}-redirect/dist/$(echo ${REDIRECT} | tr '-' '_')-${VERSION}*
 ```
 
 #### 4. Sanity check the PyPI uploads
@@ -202,7 +205,7 @@ python -c "import hamilton; import graphviz; print('OK')"
 #### 5. Send announcement emails
 
 ```bash
-uv run python scripts/generate_announce_email.py \
+python scripts/generate_announce_email.py \
     --package ${PACKAGE_KEY} --version ${VERSION} --rc ${RC} \
     --tag ${TAG} \
     --binding-votes 3 --nonbinding-votes 1
@@ -423,15 +426,16 @@ For local wheel building/testing without signing or the full release process:
 
 ```bash
 uv venv --python 3.11
-uv sync --group release
+uv pip install --group release --no-sources
+source .venv/bin/activate
 
 # Build both sdist and wheel
-uv run flit build --no-use-vcs
+flit build --no-use-vcs
 
 # Or just the wheel
-uv run flit build --no-use-vcs --format wheel
+flit build --no-use-vcs --format wheel
 
 # Install and test locally
 uv pip install dist/apache_hamilton-*.whl
-uv run python -c "import hamilton; print(hamilton.version.VERSION)"
+python -c "import hamilton; print(hamilton.version.VERSION)"
 ```
