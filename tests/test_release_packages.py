@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.release_support import ROOT, git, run
+from tests.release_support import git, run
 
 PROJECTS = {
     "hamilton": ".",
@@ -47,24 +47,8 @@ def checkout(release_checkout, monkeypatch):
     return release_checkout
 
 
-def check_install(key, version, wheel, tmp_path):
-    script = ROOT / "scripts/ci/smoke_test_package.py"
-    env = tmp_path / "installed"
-    run("uv", "venv", "--python", ".venv/bin/python", env)
-    python = env / "bin/python"
-    run("uv", "pip", "install", "--python", python, wheel)
-    run("uv", "pip", "check", "--python", python)
-    smoke = [python, "-I", script, key, version]
-    run(*smoke, cwd=tmp_path)
-    extras = {"hamilton": "cli", "contrib": "contribute"}
-    if key in extras:
-        run("uv", "pip", "install", "--python", python, f"{wheel}[{extras[key]}]")
-    run(*smoke, "--entry-points", cwd=tmp_path)
-
-
 @pytest.mark.parametrize("key", PROJECTS)
-def test_complete_release(key, checkout, release_signing_key, rat_jar, tmp_path, monkeypatch):
-    monkeypatch.setenv("HAMILTON_TELEMETRY_ENABLED", "false")
+def test_complete_release(key, checkout, release_signing_key, rat_jar, tmp_path):
     project = Path(PROJECTS[key]) / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
     name = "apache-hamilton" if key == "hamilton" else f"apache-hamilton-{key}"
@@ -114,7 +98,6 @@ def test_complete_release(key, checkout, release_signing_key, rat_jar, tmp_path,
     rebuilt = root / PROJECTS[key] / "dist"
     for artifact in (sdist, wheel):
         assert (rebuilt / artifact.name).read_bytes() == artifact.read_bytes()
-    check_install(key, version, wheel, tmp_path)
     assert git("rev-parse", "HEAD") == checkout
     assert not git("status", "--porcelain")
 

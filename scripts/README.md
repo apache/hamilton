@@ -463,10 +463,10 @@ uv run --no-project --python 3.11 --with pytest python -m pytest -v tests/test_r
 
 Each case clones the current commit, installs the release group and runs
 the helper with `--sign --tag` using a temporary GPG key. It checks the
-nine files and the local tag, rebuilds from the source archive, compares
-both Python distributions and exercises the installed wheel outside the
-checkout. No tag is pushed and nothing is staged on SVN. Commit changes
-before testing them. Ordinary `pytest tests/` runs omit these builds.
+nine files and the local tag, rebuilds from the source archive and compares
+both Python distributions. No tag is pushed and nothing is staged on SVN.
+Commit changes before testing them. Ordinary `pytest tests/` runs omit
+these builds.
 
 To rehearse one package, select its pytest case, for example
 `'tests/test_release_packages.py::test_complete_release[ui]'`.
