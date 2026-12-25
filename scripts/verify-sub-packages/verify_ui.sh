@@ -40,7 +40,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Check prerequisites
-for cmd in gpg java uv svn; do
+for cmd in gpg java uv svn node npm; do
     if ! command -v "$cmd" > /dev/null 2>&1; then
         echo "ERROR: $cmd is required but not found. Please install it."
         exit 1
@@ -113,7 +113,7 @@ echo "--- Building from source ---"
 build_dir="/tmp/build-ui-$$"
 mkdir -p "$build_dir"
 tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$build_dir"
-src_dir=$(ls -d ${build_dir}/*/ | head -1)
+src_dir="$build_dir/${SRC_TAR%.tar.gz}"
 
 # Verify source tarball does NOT contain compiled frontend assets.
 # JS/CSS bundles would require third-party license auditing.

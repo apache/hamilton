@@ -26,7 +26,7 @@
 #   4. Building from source tarballs
 #   5. Running functional verification for each package
 #
-# Prerequisites: svn, gpg, java (for RAT), uv, curl, flit
+# Prerequisites: svn, gpg, java (for RAT), uv, curl, node, npm
 #
 # Usage:
 #   ./verification-sub-packages.sh <rc>
