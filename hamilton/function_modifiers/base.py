@@ -500,6 +500,7 @@ class NodeTransformer(SubDAGModifier):
         :return: A collection of nodes that are not in the set of nodes to transform but are in the
         subdag
         """
+        nodes_to_transform = set(nodes_to_transform)
         return [node_ for node_ in all_nodes if node_ not in nodes_to_transform]
 
     def transform_targets(

@@ -166,3 +166,19 @@ def test_add_fn_metadata():
     ]
     assert len(nodes_with_fn_pointer) == len(nodes)
     assert all([n.originating_functions == (test_add_fn_metadata,) for n in nodes])
+
+
+def test_compliment_does_not_compare_nodes_pairwise(monkeypatch):
+    """Every function's nodes pass through here, so searching a list for each node made the
+    build time of e.g. a wide `@extract_columns` quadratic in the number of columns."""
+    nodes = [Node(f"node_{i}", int, callabl=lambda: 1, input_types={}) for i in range(50)]
+    comparisons = []
+    original_eq = Node.__eq__
+    monkeypatch.setattr(
+        Node, "__eq__", lambda self, other: comparisons.append(1) or original_eq(self, other)
+    )
+    assert NodeTransformer.compliment(nodes, nodes) == []
+    kept = NodeTransformer.compliment(nodes, nodes[10:])
+    # hash collisions may still cause a few comparisons, pairwise search needs over a thousand
+    assert len(comparisons) < len(nodes)
+    assert [n.name for n in kept] == [f"node_{i}" for i in range(10)]
