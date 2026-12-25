@@ -24,7 +24,13 @@ jobs:
       uses: actions/setup-node@v1
       with:
         node-version: ${{ matrix.node-version }}
-    - run: npm install --ignore-scripts
+    - run: npm ci --ignore-scripts
     - run: npm run lint-fix
     - run: npm run format
     - run: npm run build
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - run: python -m pip install pytest
+    - run: python -m pytest -q test_check_licenses.py
+    - run: npm run licenses

@@ -21,7 +21,26 @@ import path from 'path'
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      // CSS does not appear in JS source maps. Retain package paths for the
+      // release verifier even when Vite merges multiple stylesheets.
+      name: 'hamilton-css-inputs',
+      apply: 'build',
+      generateBundle() {
+        const inputs = [...this.getModuleIds()]
+          .map((id) => path.relative(__dirname, id).split(path.sep).join('/'))
+          .filter((id) => id.startsWith('node_modules/') && /\.css($|\?)/.test(id))
+          .sort()
+        this.emitFile({
+          type: 'asset',
+          fileName: 'css-inputs.json',
+          source: JSON.stringify(inputs),
+        })
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
