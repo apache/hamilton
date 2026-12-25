@@ -97,7 +97,7 @@ class JSONDataLoader(DataLoader):
         return [dict, list]
 
     def load_data(self, type_: type) -> tuple[dict, dict[str, Any]]:
-        with open(self.path, "r") as f:
+        with open(self.path, "r", encoding="utf-8") as f:
             return json.load(f), get_file_metadata(self.path)
 
     @classmethod
@@ -118,7 +118,7 @@ class JSONDataSaver(DataSaver):
         return "json"
 
     def save_data(self, data: Any) -> dict[str, Any]:
-        with open(self.path, "w") as f:
+        with open(self.path, "w", encoding="utf-8") as f:
             json.dump(data, f)
         return get_file_metadata(self.path)
 
