@@ -78,6 +78,20 @@ def test_json_save_object_and_array(data, tmp_path: pathlib.Path):
     assert data == loaded_data
 
 
+def test_json_load_reads_utf8(tmp_path: pathlib.Path):
+    """JSON files are UTF-8, whatever the locale encoding is."""
+    from unittest.mock import patch
+
+    data_path = tmp_path / "data.json"
+    data_path.write_bytes('{"city": "Z\u00fcrich"}'.encode("utf-8"))
+
+    with patch("builtins.open", wraps=open) as mock_open:
+        loaded, _ = JSONDataLoader(path=data_path).load_data(dict)
+
+    assert loaded == {"city": "Z\u00fcrich"}
+    assert mock_open.call_args.kwargs.get("encoding") == "utf-8"
+
+
 @pytest.mark.parametrize(
     "data",
     [
