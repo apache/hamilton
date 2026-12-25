@@ -90,6 +90,7 @@ def _verify_artifact_signature(artifact_path: str, signature_path: str) -> bool:
             check=False,
         )
         if result.returncode == 0:
+            print(result.stderr.decode(errors="replace").strip())
             print("    ✓ GPG signature is valid")
             return True
         else:

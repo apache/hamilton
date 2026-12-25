@@ -357,6 +357,12 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
 
 def generate_email_template(package_name: str, version, rc_num, svn_url):
     """Generates the content for the [VOTE] email."""
+    if __package__:
+        from .release_publication import artifact_names
+    else:
+        from release_publication import artifact_names
+
+    source, sdist, wheel = artifact_names(package_name, version)
     print("Generating email template...")
     version_with_incubating = f"{version}-incubating"
     tag = f"{package_name}-v{version_with_incubating}-RC{rc_num}"
@@ -371,10 +377,23 @@ release candidate {rc_num}.
 This release includes the following changes (see CHANGELOG for details):
 - [List key changes here]
 
-The artifacts for this release candidate can be found at:
+Please vote on the official Apache source archive:
+  {source}
+
+The two Python convenience distributions are:
+  Python source distribution (sdist): {sdist}
+  Python wheel: {wheel}
+
+Only the official Apache archive carries the incubating label. The sdist
+(PEP 625) and wheel (PEP 427) filename formats do not allow an extra
+"-incubating" suffix. PEP 440 also excludes it from the package version.
+We retain both Python files on SVN so reviewers can verify that the same
+filenames and bytes are published on PyPI after approval.
+
+All three files, their signatures and SHA512 checksums are available at:
 {svn_url}
 
-The Git tag to be voted upon is:
+The corresponding Git tag is:
 {tag}
 
 The release hash is:
@@ -388,8 +407,8 @@ https://downloads.apache.org/incubator/{PROJECT_SHORT_NAME}/KEYS
 
 Please download, verify, and test the release candidate.
 
-For testing, please run some of the examples, scripts/qualify.sh has
-a sampling of them to run.
+Follow the voter instructions for this candidate:
+https://github.com/apache/hamilton/blob/{tag}/scripts/README.md#for-voters-verifying-a-release
 
 The vote will run for a minimum of 72 hours.
 Please vote:

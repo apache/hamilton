@@ -17,7 +17,21 @@
      under the License.
 -->
 
-# What goes to SVN and PyPI
+# Releasing Apache Hamilton
+
+Use a clean checkout at the release commit. Run commands from its root.
+Each package has its own version, Git tags, votes and SVN directories.
+Release core first if a subpackage depends on a new core version.
+
+| Python package | Helper key | Build directory | Legacy redirect |
+| --- | --- | --- | --- |
+| `apache-hamilton` | `hamilton` | `.` | `sf-hamilton` |
+| `apache-hamilton-sdk` | `sdk` | `ui/sdk` | `sf-hamilton-sdk` |
+| `apache-hamilton-ui` | `ui` | `ui/backend` | `sf-hamilton-ui` |
+| `apache-hamilton-lsp` | `lsp` | `dev_tools/language_server` | `sf-hamilton-lsp` |
+| `apache-hamilton-contrib` | `contrib` | `contrib` | `sf-hamilton-contrib` |
+
+## What goes to SVN and PyPI
 
 Vote on the **official Apache source archive**, the file ending in
 `-incubating-src.tar.gz`. The other tarball is the Python source distribution
@@ -38,414 +52,221 @@ suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
 `incubating` in the release version. Only the official Apache archive carries
 that label.
 
+Each of the three files has a detached `.asc` signature and a `.sha512` file
+on SVN. The Python distributions reuse the version in the project metadata.
+Use the release helper for official builds. A direct Flit build of the UI
+omits compiled frontend assets.
+
+Each artifact carries `LICENSE`, `NOTICE` and `DISCLAIMER`. Core uses
+`LICENSE-python` as its packaged license because the curated source excludes
+the scikit-learn example.
 The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
 Wheels omit the test. Keep `LICENSE-wheel` in the sdist and in the LSP
 `project.license-files` setting so plain Flit builds select the wheel text.
 The release helper packages that same text as `LICENSE` in the release wheel.
 
-# Packages
+The UI source tarball includes the frontend, lockfile and backend needed to
+rebuild the wheel. The UI wheel includes compiled assets and third-party
+attributions. Review the shipped files against the
+[ASF licensing guidance](https://infra.apache.org/licensing-howto.html).
 
-Apache Hamilton consists of 5 independently versioned packages:
+## Prepare a candidate
 
-| Package | Key | Working Directory | Description |
-|---|---|---|---|
-| `apache-hamilton` | `hamilton` | `.` | Core library (must be released first) |
-| `apache-hamilton-sdk` | `sdk` | `ui/sdk` | Tracking SDK |
-| `apache-hamilton-contrib` | `contrib` | `contrib` | Community dataflows |
-| `apache-hamilton-ui` | `ui` | `ui/backend` | Web UI server |
-| `apache-hamilton-lsp` | `lsp` | `dev_tools/language_server` | Language server |
+Install Git, Python 3.11+, [uv](https://docs.astral.sh/uv/), GnuPG, curl, Java 17,
+Subversion including `svnmucc`, and Node.js 24 with npm for UI builds. Use
+the same Python and build tool versions for the original build and rebuild.
+Make sure your signing key is published in
+[Hamilton KEYS](https://downloads.apache.org/incubator/hamilton/KEYS) and that
+the SVN dev and release package directories exist. See [setup_keys.sh](setup_keys.sh).
 
-The core `apache-hamilton` package must be released first. The other four packages depend on it but not on each other.
-
-# Scripts Reference
-
-| Script | Purpose |
-|---|---|
-| `scripts/apache_release_helper.py` | Build artifacts, sign, tag, upload RC to SVN, generate vote email |
-| `scripts/promote_rc.sh` | Move a voted RC from SVN dev to SVN release |
-| `scripts/tag_release.sh` | Create the final (non-RC) `-incubating` release tag on the merge commit |
-| `scripts/verify_apache_artifacts.py` | Verify GPG signatures, checksums, and license headers |
-| `scripts/verification-script.sh` | End-to-end RC validation (download, verify, build, test, examples) |
-| `scripts/generate_announce_email.py` | Generate vote result, announcement email, and Slack message |
-| `scripts/qualify.sh` | Run a sampling of examples for quick qualification |
-| `scripts/setup_keys.sh` | Set up GPG keys for signing |
-| `sf-hamilton*-redirect/build.sh` | Build the `sf-hamilton*` redirect package for its `apache-hamilton*` package at a given version |
-
-# Release Process
-
-## Environment Setup
-
-We recommend using [uv](https://docs.astral.sh/uv/) for Python environment management. It handles Python versions, virtual environments, and dependency installation in a single tool.
-
-### Prerequisites
-
-- Python 3.11+
-- `uv` ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
-- The build and upload tools in the `release` dependency group of `pyproject.toml`
-- GPG key configured for signing
-- Node.js + npm for UI builds (only needed for the `ui` package)
-- Apache RAT jar for license checking (optional, for verification)
+Replace the example values with those of the candidate. Set `BUILD_DIR`
+from the package table. Commit the version bump before running the helper.
 
 ```bash
-# Install uv (unless already installed)
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Create a virtual environment with build dependencies
-uv venv --python 3.11
+PACKAGE_KEY=hamilton
+BUILD_DIR=.
+VERSION=1.90.0
+RC=0
+APACHE_ID=your_apache_id
+PACKAGE=apache-hamilton
+if [ "$PACKAGE_KEY" != hamilton ]; then PACKAGE="$PACKAGE-$PACKAGE_KEY"; fi
+PYTHON_NAME=$(echo "$PACKAGE" | tr '-' '_')
+REDIRECT=$(echo "$PACKAGE" | sed 's/^apache-/sf-/')
+RC_TAG="$PACKAGE-v$VERSION-incubating-RC$RC"
+uv venv --python 3.12
 uv pip install --group release --no-sources
 source .venv/bin/activate
-
-# Verify GPG setup
 gpg --list-secret-keys
-
-# IMPORTANT: set GPG_TTY so GPG can prompt for passphrase
-export GPG_TTY=$(tty)
+export GPG_TTY="$(tty)"
 ```
 
-Run the release commands in the activated environment. This installs only
-the release tools without creating a root `uv.lock`. Project-mode `uv run`
-or `uv sync` can create that file, which blocks signing and tagging in a
-checkout where the lockfile is untracked.
+Keep the environment activated for the release commands. Installing the
+release group with `uv pip` avoids generating an untracked root `uv.lock`,
+which would block signing and tagging.
 
-## Building a Release
+Run the helper without action flags to build all three artifacts locally.
+Each invocation builds fresh files from HEAD. It replaces earlier distributions
+and their signature and checksum files for the same package in `dist/`.
 
-Set these variables for the release you're building:
-
-```bash
-export VERSION=1.90.0
-export RC=0
-export PACKAGE_KEY=hamilton  # one of: hamilton, sdk, lsp, contrib, ui
-export APACHE_ID=your_apache_id
-```
-
-By default the helper builds the official Apache source, sdist and wheel in
-the package's `dist/` directory. It does not sign, create a tag or upload.
+- Add `--sign` to sign locally and write SHA512 checksums.
+- Add `--tag` to create a local RC tag after the build succeeds. A matching
+  tag can be reused. The helper never pushes tags.
+- Combine `--sign --tag` for a local rehearsal. Only `--upload` writes to SVN.
+  Uploading requires signing, an Apache ID and either a matching local RC tag
+  or the explicit `--tag` flag.
 
 ```bash
 python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
+RAT_JAR="$(mktemp -d)/apache-rat-0.18.jar"
+curl -fsSL -o "$RAT_JAR" https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
+python scripts/verify_apache_artifacts.py licenses --artifacts-dir "$BUILD_DIR/dist" --rat-jar "$RAT_JAR"
+python scripts/verify_rebuild.py --package "$PACKAGE_KEY" "$VERSION" --artifacts-dir "$BUILD_DIR/dist"
 ```
 
-Each invocation builds fresh artifacts. Add `--sign` for GPG signatures and
-SHA512 checksums, `--tag` to create the local RC tag, or both to rehearse
-locally. The helper never pushes a Git tag. An existing tag must match HEAD.
-
-Only after local verification, explicitly stage the signed candidate on SVN.
-This requires `--sign`, an Apache ID and either the matching tag or `--tag`.
+The verifier checks the RAT JAR digest before execution. Inspect the reports
+and resolve any unexplained inclusions, exclusions or mismatches. Review CI
+for the exact commit, then stage a signed candidate with the release manager's
+credentials. Confirm the helper's local tag points to that commit before pushing.
 
 ```bash
 python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
+git rev-parse HEAD "$RC_TAG^{commit}"
+git push origin "refs/tags/$RC_TAG"
 ```
 
-### After the Vote Passes
+## For voters: verifying a release
 
-Once the vote passes, follow these steps to finalize the release.
-If you don't have the variables from the build step, set them:
+Read the [ASF release policy](https://www.apache.org/legal/release-policy.html)
+and [Incubator requirements](https://incubator.apache.org/policy/incubation.html).
+Binding voters must independently download, verify, build and test the signed
+source on their own hardware. Check the vote email's RC tag, commit, signer
+fingerprint and SVN URL before running the candidate's build scripts. Use a
+clean environment without publishing credentials.
+
+Run the applicable command from a checkout of the RC tag. All scripts accept
+a third argument pointing to an existing directory of signed artifacts.
+They otherwise export the candidate from SVN, use a temporary GPG keyring,
+verify all three signatures and SHA512 checksums, check legal files, run
+RAT 0.18 on both tarballs and rebuild from the official source. Rebuilds
+run in a separate directory. The verifier compares sdist bytes and every
+wheel member including `RECORD`, ignoring ZIP container timestamps.
+
+The core verifier installs test dependencies with `--no-sources` because the
+archive excludes the sibling projects referenced by `tool.uv.sources`.
 
 ```bash
-export VERSION=1.90.0
-export RC=0
-export PACKAGE_KEY=hamilton
-export APACHE_ID=your_apache_id
+# Core
+scripts/verification-script.sh "$VERSION" "$RC"
+
+# Individual subpackage (PACKAGE_KEY is sdk, ui, lsp or contrib)
+scripts/verify-sub-packages/verify_"$PACKAGE_KEY".sh "$VERSION" "$RC"
+
+# Four subpackages sharing an RC number, in SDK, UI, LSP, Contrib order
+scripts/verification-sub-packages.sh "$RC" "$SDK_VERSION" "$UI_VERSION" "$LSP_VERSION" "$CONTRIB_VERSION"
 ```
 
-Derived variables used below:
+Set `PYTHON_VERSION` to change the default 3.12 interpreter. Set `RAT_JAR`
+to reuse a pinned JAR. The scripts print the temporary directory so you can
+inspect the XML reports and remove the workspace after review. For core,
+the checks run examples and omit the browser-dependent Plotly static writer
+and optional Ray, Spark and Vaex plugin suites. Run any additional tests
+needed for the change. See [subpackage acceptance tests](verify-sub-packages.md).
+
+To inspect a downloaded candidate manually, set `ARTIFACTS_DIR` to the SVN
+export. Verify the key fingerprint independently before importing it.
+Run the rebuild only after the signatures and legal review pass.
 
 ```bash
-# apache-hamilton, or apache-hamilton-<key> for the others (e.g., apache-hamilton-sdk)
-if [ "${PACKAGE_KEY}" = hamilton ]; then export PACKAGE=apache-hamilton; else export PACKAGE=apache-hamilton-${PACKAGE_KEY}; fi
-export REDIRECT=sf-${PACKAGE#apache-}  # e.g., sf-hamilton, sf-hamilton-sdk
-export TAG="${PACKAGE}-v${VERSION}-incubating-RC${RC}"
+python scripts/verify_apache_artifacts.py all --artifacts-dir "$ARTIFACTS_DIR" --rat-jar "$RAT_JAR"
+python scripts/verify_apache_artifacts.py list-contents "$ARTIFACTS_DIR/$PACKAGE-$VERSION-incubating-src.tar.gz"
+python scripts/verify_rebuild.py --package "$PACKAGE_KEY" "$VERSION" --artifacts-dir "$ARTIFACTS_DIR"
 ```
 
-#### 1. Promote RC artifacts to the release SVN
+Check for unexpected binaries, missing sources and notices, third-party
+licenses, and any unexplained RAT exclusions. Report what you tested,
+including failures, local changes and skipped checks. Automated checks do
+not cast votes.
+
+## Call and close the votes
+
+Review the helper's vote draft, add the change list, signer fingerprint,
+commit and UTC closing time. Call for PPMC endorsement on
+`dev@hamilton.apache.org` and IPMC approval on `general@incubator.apache.org`.
+Allow at least 72 hours for a normal vote. For sequential votes, include
+the PPMC result link in the IPMC request. Keep the candidate unchanged.
+Review objections and document their disposition. If changes are needed,
+cancel the candidate and increment the RC number.
+
+Each body needs at least three member +1 votes and more member +1 than
+member -1 votes. Only IPMC members cast binding votes for ASF approval.
+Record the five counts explicitly for each vote. Use `--result ppmc` for
+the dev vote and `--result ipmc` for the general vote. The two member
+counts are for the selected body. The script prints one draft at a time.
 
 ```bash
-# Dry run first to verify
-scripts/promote_rc.sh --dry-run ${PACKAGE} ${VERSION} ${RC}
-
-# Then promote for real
-scripts/promote_rc.sh ${PACKAGE} ${VERSION} ${RC}
+python scripts/generate_announce_email.py --package "$PACKAGE_KEY" --version "$VERSION" --rc "$RC" \
+  --result ppmc --vote-thread "$VOTE_THREAD" \
+  --binding-votes "$MEMBER_YES" --binding-against "$MEMBER_NO" \
+  --nonbinding-votes "$OTHER_YES" --nonbinding-against "$OTHER_NO" --abstentions "$ABSTENTIONS"
 ```
 
-#### 2. Upload to PyPI
+Review the tally against each thread, fill in your name and send the results
+to the corresponding lists. Keep both result links with the release record.
+**Stop unless both votes passed for the same candidate.**
 
-For a package other than `hamilton`, the release script wrote its artifacts to `dist/` under the package's own directory (its `working_dir` in `scripts/apache_release_helper.py`): run this from there, then go back to the repository root, where every other step runs.
+## Promote and publish
+
+Run promotion in the checkout containing the RC tag with the signer's key
+in your keyring. Compare the dry-run record, hashes, SVN revision and signer
+to the approved candidate before confirming the server-side copy. Promotion
+preserves the RC and writes the verified files to a new directory, alongside
+a JSON receipt at `release-dist/PACKAGE/VERSION.json`.
 
 ```bash
-PACKAGE_UNDERSCORE=$(echo ${PACKAGE} | tr '-' '_')
-twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
+scripts/promote_rc.sh --dry-run "$PACKAGE" "$VERSION" "$RC"
+scripts/promote_rc.sh "$PACKAGE" "$VERSION" "$RC"
+APPROVED="release-dist/$PACKAGE/$VERSION"
+twine upload "$APPROVED/$PYTHON_NAME-$VERSION.tar.gz" "$APPROVED/$PYTHON_NAME-$VERSION-py3-none-any.whl"
 ```
 
-#### 3. Build and upload the redirect package
+If upload fails, compare the existing PyPI files against the receipt before
+retrying a missing upload. Preserve the verified export. Avoid rebuilding or
+rerunning promotion for a version that was already copied.
 
-Each `apache-hamilton*` package keeps its old `sf-hamilton*` name on PyPI as a thin redirect that depends on it at the same version: `sf-hamilton`, `sf-hamilton-sdk`, `sf-hamilton-lsp`, `sf-hamilton-contrib` and `sf-hamilton-ui`. Releasing a package means releasing its redirect too, so existing users who `pip install ${REDIRECT}` get the new release, and its extras (e.g., `sf-hamilton[dask]`, `sf-hamilton-contrib[visualization]`) keep working.
-
-Each redirect's directory, `${REDIRECT}-redirect/`, contains a `pyproject.toml.template` with placeholders for the version, the supported Python versions and the name of the package it redirects to. Its build script renders `pyproject.toml` from it with `scripts/render_redirect_pyproject.py`, which fills in the version you pass and copies the supported Python versions and every extra from `${PACKAGE}`'s `pyproject.toml`. It stops if that version is not the one `${PACKAGE}`'s `pyproject.toml` declares, so build it from the release's checkout. It then builds and validates the package:
+Build the matching redirect from the same release checkout. Check its exact
+pin, Python requirements and extras. Verify the public downloads against the
+signed SVN files and test both package names in fresh environments.
 
 ```bash
-${REDIRECT}-redirect/build.sh ${VERSION}
-
-# Upload
-twine upload ${REDIRECT}-redirect/dist/$(echo ${REDIRECT} | tr '-' '_')-${VERSION}*
+"$REDIRECT-redirect/build.sh" "$VERSION"
+twine upload "$REDIRECT-redirect/dist/"*.tar.gz "$REDIRECT-redirect/dist/"*.whl
+python scripts/release_publication.py verify-pypi "$PACKAGE" "$VERSION"
+for NAME in "$PACKAGE" "$REDIRECT"; do
+    uv run --no-project --isolated --with "$NAME==$VERSION" python -I -c \
+        "from importlib.metadata import version; assert version('$PACKAGE') == '$VERSION'"
+done
 ```
 
-#### 4. Sanity check the PyPI uploads
-
-Check each in its own fresh environment, so the redirect has to pull in the release itself:
+Merge the release branch through the usual reviewed PR. Confirm the release
+inputs match the RC before tagging the merge commit. Keep the RC tag for
+provenance. Repeat for each package and create the GitHub release page for
+the final tag. Once downloads are available, review the announcement and
+Slack drafts before sharing them.
 
 ```bash
-# The package itself
-pip install ${PACKAGE}==${VERSION}
-python -c "from importlib.metadata import version; assert version('${PACKAGE}') == '${VERSION}', version('${PACKAGE}')"
-
-# Its redirect installs the same release
-pip install ${REDIRECT}==${VERSION}
-python -c "from importlib.metadata import version; assert version('${PACKAGE}') == '${VERSION}', version('${PACKAGE}')"
-
-# When PACKAGE_KEY is hamilton: an extra goes through the redirect
-pip install "sf-hamilton[visualization]==${VERSION}"
-python -c "import hamilton; import graphviz; print('OK')"
+scripts/tag_release.sh --commit "$MERGE_SHA" --push "$PACKAGE" "$VERSION"
+python scripts/generate_announce_email.py --package "$PACKAGE_KEY" --version "$VERSION" --rc "$RC" --announce
 ```
 
-#### 5. Send announcement emails
+## Retire superseded releases
 
-```bash
-python scripts/generate_announce_email.py \
-    --package ${PACKAGE_KEY} --version ${VERSION} --rc ${RC} \
-    --tag ${TAG} \
-    --binding-votes 3 --nonbinding-votes 1
-```
-
-This generates three outputs:
-- **[RESULT][VOTE]** email for `dev@hamilton.apache.org`
-- **[ANNOUNCE]** email for `user@hamilton.apache.org`
-- **Slack message** for copy-paste
-
-#### 6. Squash-merge the release branch back to main
-
-```bash
-git checkout main
-git merge --squash release/hamilton/${VERSION}
-git commit -m "Release apache-hamilton ${VERSION}"
-git push origin main
-```
-
-#### 7. Create the final (non-RC) release tag
-
-The RC build created an `-incubating-RC${RC}` tag pointing at the commit the
-artifacts were built from (typically on the release branch). After the vote
-passes and the release branch is squash-merged to main (step 6), create a
-clean, RC-less release tag on the merge commit. This keeps the release tag
-reachable from `main` and gives GitHub release pages a sensible name --
-ASF mentors flag `-RC`-suffixed tags as poor release names.
-
-`scripts/tag_release.sh` creates an annotated `<package>-v<version>-incubating`
-tag on the target commit (default: current `HEAD`, i.e. the squash-merge
-commit on main). The original `-RC` tag is left intact as the record of
-exactly what was voted on.
-
-```bash
-# On main, at the squash-merge commit from step 6:
-scripts/tag_release.sh --push ${PACKAGE} ${VERSION}
-
-# Or tag a specific commit / hold off on pushing:
-scripts/tag_release.sh --commit <sha> ${PACKAGE} ${VERSION}   # creates locally
-git push origin refs/tags/${PACKAGE}-v${VERSION}-incubating   # push when ready
-```
-
-For a multi-package release (e.g. the apache-hamilton-{sdk,lsp,ui,contrib}
-sub-packages), run it once per package against the same merge commit:
-
-```bash
-scripts/tag_release.sh --push apache-hamilton-sdk     0.9.0
-scripts/tag_release.sh --push apache-hamilton-lsp     0.2.0
-scripts/tag_release.sh --push apache-hamilton-ui      0.0.18
-scripts/tag_release.sh --push apache-hamilton-contrib 0.0.9
-```
-
-# For Voters: Verifying a Release
-
-If you're voting on a release, you can either use the automated script or follow the
-manual steps below.
-
-## Automated Verification
-
-The `scripts/verification-script.sh` script runs all verification steps end-to-end:
-downloads from SVN, verifies signatures/checksums, checks license headers, builds
-from source, runs tests, and exercises examples.
-
-```bash
-scripts/verification-script.sh <version> <rc>
-# e.g., scripts/verification-script.sh 1.90.0 0
-```
-
-## Manual Verification
-
-### Step 1: Download the Artifacts
-
-```bash
-# Set version and RC number
-export VERSION=1.90.0  # adjust to the version being voted on
-export RC=0
-export PACKAGE=apache-hamilton  # or apache-hamilton-sdk, etc.
-
-# The two Python distributions use the normalized package name.
-export PYTHON_NAME=$(echo "$PACKAGE" | tr '-' '_')
-export SRC_TAR=${PACKAGE}-${VERSION}-incubating-src.tar.gz
-export SDIST=${PYTHON_NAME}-${VERSION}.tar.gz
-export WHEEL_NAME=${PYTHON_NAME}-${VERSION}-py3-none-any.whl
-export EXTRACTED_DIR=${SRC_TAR%.tar.gz}
-
-# Download all artifacts from SVN
-svn export https://dist.apache.org/repos/dist/dev/incubator/hamilton/${PACKAGE}/${VERSION}-RC${RC}/ hamilton-rc${RC}
-cd hamilton-rc${RC}
-
-# Import the KEYS file
-wget https://downloads.apache.org/incubator/hamilton/KEYS
-gpg --import KEYS
-```
-
-### Step 2: Extract and Set Up
-
-These manual steps apply to core. Its archive excludes the sibling projects
-referenced by `tool.uv.sources`. Install the dependency groups with
-`--no-sources` and use the activated environment throughout verification.
-
-```bash
-# Extract the source archive
-tar -xzf ${SRC_TAR}
-cd ${EXTRACTED_DIR}/
-
-# Create a fresh environment and install build tools
-uv venv --python 3.11 --clean
-source .venv/bin/activate
-uv pip install --group release --no-sources
-
-# Download Apache RAT for license verification
-curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
-```
-
-### Step 3: Run Automated Verification
-
-The verification script checks GPG signatures, SHA512 checksums, and Apache license headers in one command.
-The script looks for artifacts in a `dist/` directory by default, so first copy them there:
-
-```bash
-# Copy artifacts into dist/ so the verification script can find them
-mkdir -p dist
-cp ../${SRC_TAR}* dist/
-cp ../${SDIST}* dist/
-cp ../${WHEEL_NAME}* dist/
-
-# Verify everything (signatures + checksums + license headers)
-python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.18.jar
-```
-
-You can also run individual checks:
-
-```bash
-# Signatures and checksums only
-python scripts/verify_apache_artifacts.py signatures
-
-# License headers only
-python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.18.jar
-
-# Validate wheel metadata
-python scripts/verify_apache_artifacts.py twine-check
-
-# Inspect artifact contents
-python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
-python scripts/verify_apache_artifacts.py list-contents dist/${SDIST}
-python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
-```
-
-### Step 4: Build from Source
-
-```bash
-# Build the wheel from source
-flit build --no-use-vcs
-
-# Install the wheel you just built
-uv pip install dist/${WHEEL_NAME}
-```
-
-### Step 5: Run Tests
-
-```bash
-# Install test dependencies
-uv pip install --group test --no-sources pytest-timeout
-
-# Run core unit tests
-python -m pytest tests/ -x -q
-
-# Run plugin tests
-# Note: some plugin tests require optional dependencies (ray, spark, vaex).
-# Exclude any that are not installed in your environment:
-python -m pytest plugin_tests/ -x -q \
-    --ignore=plugin_tests/h_ray \
-    --ignore=plugin_tests/h_spark \
-    --ignore=plugin_tests/h_vaex
-```
-
-### Step 6: Run Examples
-
-The source archive includes representative examples to verify Hamilton works end-to-end.
-
-```bash
-# Hello World (no extra deps)
-python examples/hello_world/my_script.py
-
-# Data Quality with Pandera (must run from its directory for CSV data file)
-cd examples/data_quality/simple
-python run.py
-cd ../../..
-
-# Function Reuse
-python examples/reusing_functions/main.py
-
-# Schema Validation
-python examples/schema/dataflow.py
-
-# Materialization (Pandas)
-python examples/pandas/materialization/my_script.py
-```
-
-### Manual Signature Verification (alternative to Step 3)
-
-If you prefer to verify signatures and checksums manually instead of using the verification script:
-
-```bash
-# From the hamilton-rc${RC}/ directory (before extracting)
-
-# Verify GPG signatures
-gpg --verify ${SRC_TAR}.asc ${SRC_TAR}
-gpg --verify ${SDIST}.asc ${SDIST}
-gpg --verify ${WHEEL_NAME}.asc ${WHEEL_NAME}
-
-# Verify SHA512 checksums
-# Note: the .sha512 files contain only the raw hash (no filename),
-# so `shasum -c` won't work. Compare hashes manually instead:
-echo "$(cat ${SRC_TAR}.sha512)  ${SRC_TAR}" | shasum -a 512 -c -
-echo "$(cat ${SDIST}.sha512)  ${SDIST}" | shasum -a 512 -c -
-echo "$(cat ${WHEEL_NAME}.sha512)  ${WHEEL_NAME}" | shasum -a 512 -c -
-```
-
-# Local Development
-
-For local wheel building/testing without signing or the full release process:
-
-```bash
-uv venv --python 3.11
-uv pip install --group release --no-sources
-source .venv/bin/activate
-
-# Build both sdist and wheel
-flit build --no-use-vcs
-
-# Or just the wheel
-flit build --no-use-vcs --format wheel
-
-# Install and test locally
-uv pip install dist/apache_hamilton-*.whl
-python -c "import hamilton; print(hamilton.version.VERSION)"
-```
+After the replacement is live, confirm the superseded version's three
+artifacts, signatures and checksums are intact in the
+[Apache archive](https://archive.apache.org/dist/incubator/hamilton/).
+Compare them with the old receipt. Follow the
+[distribution policy](https://infra.apache.org/release-distribution.html)
+and update historical download links to the archive. Review the exact
+version directory with `svn list` before removing that superseded directory
+from `dist/release` with `svn delete` and a descriptive commit message.
+Never delete the current release, project KEYS, archived copy or PyPI files.
+Clean up staged RC directories separately after retaining the vote records.
