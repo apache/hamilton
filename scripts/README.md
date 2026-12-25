@@ -94,11 +94,15 @@ PYTHON_NAME=$(echo "$PACKAGE" | tr '-' '_')
 REDIRECT=$(echo "$PACKAGE" | sed 's/^apache-/sf-/')
 RC_TAG="$PACKAGE-v$VERSION-incubating-RC$RC"
 uv venv --python 3.12
-uv sync --group release
+uv pip install --group release --no-sources
 source .venv/bin/activate
 gpg --list-secret-keys
 export GPG_TTY="$(tty)"
 ```
+
+Keep the environment activated for the release commands. Installing the
+release group with `uv pip` avoids generating an untracked root `uv.lock`,
+which would block signing and tagging.
 
 Run the helper without action flags to build all three artifacts locally.
 Each invocation builds fresh files from HEAD. It replaces earlier distributions
