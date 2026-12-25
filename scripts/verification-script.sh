@@ -52,33 +52,6 @@ WORK_DIR="hamilton-rc${RC}-validation"
 RAT_VERSION="0.15"
 RAT_JAR="apache-rat-${RAT_VERSION}.jar"
 
-# Keep in sync with root .rat-excludes
-RAT_EXCLUDES_CONTENT='# Requirements/data files (not source code)
-.*\.txt
-.*\.jsonl
-
-# SPDX short license template (is itself a license reference)
-SHORT_LICENSE\.md
-
-# Data files (not source code)
-.*\.json
-.*\.csv
-.*\.fwf
-.*\.xml
-
-# Git and version control config
-\.gitignore
-\.rat-excludes
-
-# Third-party vendored code with its own license (MIT)
-.*databackend\.py
-
-# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
-original_script\.py
-
-# PKG-INFO (generated metadata)
-PKG-INFO'
-
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -254,9 +227,6 @@ if [ -f "$RAT_JAR" ]; then
 else
     fail_check "Failed to download Apache RAT"
 fi
-
-# Write the updated .rat-excludes
-echo "$RAT_EXCLUDES_CONTENT" > .rat-excludes
 
 # Copy artifacts into dist/ for the verification script
 mkdir -p dist
