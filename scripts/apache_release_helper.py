@@ -36,6 +36,7 @@ from pathlib import Path
 
 # --- Configuration ---
 PROJECT_SHORT_NAME = "hamilton"
+SVN_DEV = "https://dist.apache.org/repos/dist/dev/incubator"
 
 # Package configurations: each Hamilton package has its own settings
 PACKAGE_CONFIGS = {
@@ -210,6 +211,19 @@ def _archive_source(config: dict, version: str, staging: Path) -> Path:
     return archive
 
 
+def _stage_ui_assets(root: Path, package: Path, frontend: Path) -> None:
+    # A local rebuild can start with assets from an earlier UI build.
+    # Replace them only in the disposable copy, never in the caller's tree.
+    target = package / "hamilton_ui/build"
+    if not target.parent.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"UI destination escapes the staging directory: {target}")
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(frontend / "build", target)
+
+
 def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     """Build only inside a disposable source tree, including for voter rebuilds."""
     package = root / config["working_dir"]
@@ -229,16 +243,7 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
             frontend = root / "ui/frontend"
             for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
                 subprocess.run(command, cwd=frontend, env=env, check=True)
-            # A local rebuild can start with assets from an earlier UI build.
-            # Replace them only in the disposable copy, never in the caller's tree.
-            target = package / "hamilton_ui/build"
-            if not target.parent.resolve().is_relative_to(root.resolve()):
-                raise ValueError(f"UI destination escapes the staging directory: {target}")
-            if target.is_symlink():
-                target.unlink()
-            elif target.exists():
-                shutil.rmtree(target)
-            shutil.copytree(frontend / "build", target)
+            _stage_ui_assets(root, package, frontend)
         if wheel_license.exists():
             # The sdist selects LICENSE-wheel for ordinary Flit builds. Stage the
             # same text as LICENSE in the disposable release wheel build only.
@@ -327,7 +332,7 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
     """
     print("Uploading artifacts to ASF SVN...")
     # Include package name in SVN path for multi-package support
-    svn_path = f"https://dist.apache.org/repos/dist/dev/incubator/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
+    svn_path = f"{SVN_DEV}/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
 
     try:
         # Create a new directory for the release candidate.
