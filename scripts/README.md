@@ -455,12 +455,15 @@ Allow network access for the Python and frontend dependencies.
 uv run --no-project --python 3.11 --with pytest python -m pytest -v tests/test_release_packages.py
 ```
 
-Each case clones the current commit, installs the release group and runs
-the helper with `--sign --tag` using a temporary GPG key. It checks the
+For each package, pytest clones the current commit, installs the release
+group and runs the helper with `--sign --tag` using a temporary GPG key. It checks the
 nine files and the local tag, rebuilds from the source archive and compares
 both Python distributions. No tag is pushed and nothing is staged on SVN.
 Commit changes before testing them. Ordinary `pytest tests/` runs omit
 these builds.
+
+A sixth case retries a signed core release with an empty GPG keyring.
+It checks that the failed attempt preserves all nine files and creates no tag.
 
 To rehearse one package, select its pytest case, for example
 `'tests/test_release_packages.py::test_complete_release[ui]'`.
