@@ -190,6 +190,8 @@ def execute_subdag(
     if computed is None:
         computed = {}
     nodes_to_compute = {node_.name for node_ in nodes}
+    # Dependency name -> index of the downstream node that last kept it from being pruned.
+    pruning_blockers = {}
 
     if adapter is None:
         adapter = LifecycleAdapterSet()
@@ -267,12 +269,19 @@ def execute_subdag(
 
         for dep in node_.dependencies:
             if dep.name in computed and dep.name not in nodes_to_compute:
-                for downstream_node in dep.depended_on_by:
+                # Start at the last blocker rather than rescanning every downstream node each time.
+                # Every downstream node is still checked before pruning, only the start changes.
+                num_downstream = len(dep.depended_on_by)
+                start = pruning_blockers.get(dep.name, 0)
+                for offset in range(num_downstream):
+                    index = (start + offset) % num_downstream
+                    downstream_node = dep.depended_on_by[index]
                     # if it isn't computed, and it isn't required, we can't prune
                     if (
                         downstream_node.name not in computed
                         or downstream_node.name in nodes_to_compute
                     ):
+                        pruning_blockers[dep.name] = index
                         break
                 # If the result of this node is no longer needed, we can prune it/save the memory
                 else:
