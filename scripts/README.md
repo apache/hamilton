@@ -307,6 +307,10 @@ gpg --import KEYS
 
 ### Step 2: Extract and Set Up
 
+These manual steps apply to core. Its archive excludes the sibling projects
+referenced by `tool.uv.sources`. Install the dependency groups with
+`--no-sources` and use the activated environment throughout verification.
+
 ```bash
 # Extract the source archive
 tar -xzf ${SRC_TAR}
@@ -314,10 +318,11 @@ cd ${EXTRACTED_DIR}/
 
 # Create a fresh environment and install build tools
 uv venv --python 3.11 --clean
-uv sync --group release
+source .venv/bin/activate
+uv pip install --group release --no-sources
 
 # Download Apache RAT for license verification
-curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
+curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
 ```
 
 ### Step 3: Run Automated Verification
@@ -333,32 +338,32 @@ cp ../${SDIST}* dist/
 cp ../${WHEEL_NAME}* dist/
 
 # Verify everything (signatures + checksums + license headers)
-uv run python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.18.jar
 ```
 
 You can also run individual checks:
 
 ```bash
 # Signatures and checksums only
-uv run python scripts/verify_apache_artifacts.py signatures
+python scripts/verify_apache_artifacts.py signatures
 
 # License headers only
-uv run python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.18.jar
 
 # Validate wheel metadata
-uv run python scripts/verify_apache_artifacts.py twine-check
+python scripts/verify_apache_artifacts.py twine-check
 
 # Inspect artifact contents
-uv run python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
-uv run python scripts/verify_apache_artifacts.py list-contents dist/${SDIST}
-uv run python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
+python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
+python scripts/verify_apache_artifacts.py list-contents dist/${SDIST}
+python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
 ```
 
 ### Step 4: Build from Source
 
 ```bash
 # Build the wheel from source
-uv run flit build --no-use-vcs
+flit build --no-use-vcs
 
 # Install the wheel you just built
 uv pip install dist/${WHEEL_NAME}
@@ -368,15 +373,15 @@ uv pip install dist/${WHEEL_NAME}
 
 ```bash
 # Install test dependencies
-uv sync --group test
+uv pip install --group test --no-sources pytest-timeout
 
 # Run core unit tests
-uv run pytest tests/ -x -q
+python -m pytest tests/ -x -q
 
 # Run plugin tests
 # Note: some plugin tests require optional dependencies (ray, spark, vaex).
 # Exclude any that are not installed in your environment:
-uv run pytest plugin_tests/ -x -q \
+python -m pytest plugin_tests/ -x -q \
     --ignore=plugin_tests/h_ray \
     --ignore=plugin_tests/h_spark \
     --ignore=plugin_tests/h_vaex
@@ -388,21 +393,21 @@ The source archive includes representative examples to verify Hamilton works end
 
 ```bash
 # Hello World (no extra deps)
-uv run python examples/hello_world/my_script.py
+python examples/hello_world/my_script.py
 
 # Data Quality with Pandera (must run from its directory for CSV data file)
 cd examples/data_quality/simple
-uv run python run.py
+python run.py
 cd ../../..
 
 # Function Reuse
-uv run python examples/reusing_functions/main.py
+python examples/reusing_functions/main.py
 
 # Schema Validation
-uv run python examples/schema/dataflow.py
+python examples/schema/dataflow.py
 
 # Materialization (Pandas)
-uv run python examples/pandas/materialization/my_script.py
+python examples/pandas/materialization/my_script.py
 ```
 
 ### Manual Signature Verification (alternative to Step 3)
