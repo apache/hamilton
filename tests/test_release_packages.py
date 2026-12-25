@@ -19,14 +19,16 @@
 
 import hashlib
 import os
+import subprocess
 import tarfile
+import tempfile
 import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from tests.release_support import git, run
-
+ROOT = Path(__file__).resolve().parents[1]
 PROJECTS = {
     "hamilton": ".",
     "sdk": "ui/sdk",
@@ -37,18 +39,66 @@ PROJECTS = {
 HELPER = "scripts/apache_release_helper.py"
 
 
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
 @pytest.fixture
-def checkout(release_checkout, monkeypatch):
+def checkout(tmp_path, monkeypatch):
+    # A worktree would share the release manager's tags.
+    repo = tmp_path / "repo"
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "VIRTUAL_ENV", "PYTHONPATH"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
+    head = git("-C", ROOT, "rev-parse", "HEAD")
+    run("git", "clone", "-q", "--shared", "--no-tags", "--no-checkout", ROOT, repo)
+    monkeypatch.chdir(repo)
+    git("checkout", "-q", "--detach", head)
+    git("remote", "remove", "origin")
     run("uv", "venv", "--python", "3.11")
     monkeypatch.setenv("VIRTUAL_ENV", str(Path.cwd() / ".venv"))
     monkeypatch.setenv("PATH", f"{Path.cwd()}/.venv/bin{os.pathsep}{os.environ['PATH']}")
     run("uv", "pip", "install", "--group", "release", "--no-sources")
     assert not git("status", "--porcelain")
-    return release_checkout
+    return head
+
+
+@contextmanager
+def temporary_keyring():
+    # GPG limits socket path lengths, especially on macOS.
+    with tempfile.TemporaryDirectory() as home, pytest.MonkeyPatch.context() as env:
+        env.setenv("GNUPGHOME", home)
+        try:
+            yield
+        finally:
+            run("gpgconf", "--kill", "gpg-agent")
+
+
+@pytest.fixture
+def signing_key():
+    with temporary_keyring():
+        run(
+            "gpg",
+            "--batch",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--quick-generate-key",
+            "Release Test <test@example.org>",
+            "ed25519",
+            "sign",
+            "1d",
+        )
+        yield
 
 
 @pytest.mark.parametrize("key", PROJECTS)
-def test_complete_release(key, checkout, release_signing_key, rat_jar, tmp_path):
+def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
     project = Path(PROJECTS[key]) / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
     name = "apache-hamilton" if key == "hamilton" else f"apache-hamilton-{key}"
@@ -115,3 +165,22 @@ def rat_jar(tmp_path_factory):
         f"https://repo.maven.apache.org/maven2/org/apache/rat/apache-rat/0.18/{jar.name}",
     )
     return jar
+
+
+def test_failed_signing_preserves_previous_release(checkout, signing_key):
+    version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+    command = ["python", HELPER, "--package", "hamilton", version, "0", "--sign"]
+    run(*command)
+
+    def snapshot():
+        return {p.name: p.read_bytes() for p in Path("dist").iterdir()}
+
+    previous = snapshot()
+    assert len(previous) == 9
+    # Retry the same release without a signing key.
+    with temporary_keyring():
+        result = subprocess.run([*command, "--tag"], capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Could not sign" in result.stderr
+    assert snapshot() == previous
+    assert not git("tag")

@@ -21,13 +21,7 @@ import uuid
 
 import pytest
 
-from tests.release_support import (  # noqa: F401
-    release_checkout,
-    release_keyring,
-    release_signing_key,
-)
-
-# Run the five signed release builds only when this file is explicitly selected.
+# Run release rehearsals only when this file is explicitly selected.
 collect_ignore = ["test_release_packages.py"]
 
 # Skip tests that require packages not yet available on Python 3.14+
