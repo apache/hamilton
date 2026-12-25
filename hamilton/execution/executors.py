@@ -20,6 +20,7 @@ import dataclasses
 import functools
 import logging
 import sys
+import time
 
 if sys.platform in ("emscripten", "wasi"):
     ProcessPoolExecutor = None
@@ -36,6 +37,9 @@ from hamilton.execution.grouping import NodeGroupPurpose, TaskImplementation
 from hamilton.execution.state import ExecutionState, GraphState, TaskState
 
 logger = logging.getLogger(__name__)
+
+# How long to wait before polling running tasks again when there is nothing else to do.
+POLL_INTERVAL_SECONDS = 0.001
 
 
 class TaskFuture(Protocol):
@@ -437,6 +441,7 @@ def run_graph_to_completion(
     execution_manager.init()
     try:
         while not GraphState.is_terminal(execution_state.get_graph_state()):
+            made_progress = False
             # Get the next task from the queue
             next_task = execution_state.release_next_task()
             if next_task is not None:
@@ -462,9 +467,9 @@ def run_graph_to_completion(
                         )
                         raise e
                     task_futures[next_task] = submitted
+                    made_progress = True
                 else:
-                    # Whoops, back on the queue. We should probably wait a bit here, but for
-                    # now we're going to keep burning through
+                    # Whoops, back on the queue. We pause below if nothing else progressed.
                     execution_state.reject_task(task_to_reject=next_task)
 
             # Update all the tasks in flight (copy so we can modify)
@@ -495,8 +500,14 @@ def run_graph_to_completion(
                                 purpose=task.purpose,
                             )
                         del task_futures[task]
+                        made_progress = True
                     if error:
                         raise error
+
+            if not made_progress:
+                # Polling without a pause keeps a core busy and holds the GIL, which slows down
+                # the tasks (or the pool's own threads) that we are waiting for.
+                time.sleep(POLL_INTERVAL_SECONDS)
         logger.info(f"Graph is done, graph state is {execution_state.get_graph_state()}")
     finally:
         execution_manager.finalize()
