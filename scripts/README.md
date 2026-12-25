@@ -38,6 +38,11 @@ suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
 `incubating` in the release version. Only the official Apache archive carries
 that label.
 
+The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
+Wheels omit the test. Keep `LICENSE-wheel` in the sdist and in the LSP
+`project.license-files` setting so plain Flit builds select the wheel text.
+The release helper packages that same text as `LICENSE` in the release wheel.
+
 # Packages
 
 Apache Hamilton consists of 5 independently versioned packages:
@@ -317,7 +322,7 @@ source .venv/bin/activate
 uv pip install --group release --no-sources
 
 # Download Apache RAT for license verification
-curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
+curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
 ```
 
 ### Step 3: Run Automated Verification
@@ -333,7 +338,7 @@ cp ../${SDIST}* dist/
 cp ../${WHEEL_NAME}* dist/
 
 # Verify everything (signatures + checksums + license headers)
-python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.18.jar
 ```
 
 You can also run individual checks:
@@ -343,7 +348,7 @@ You can also run individual checks:
 python scripts/verify_apache_artifacts.py signatures
 
 # License headers only
-python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.18.jar
 
 # Validate wheel metadata
 python scripts/verify_apache_artifacts.py twine-check

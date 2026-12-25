@@ -49,7 +49,7 @@ WHEEL_NAME="$(echo "${PACKAGE}" | tr '-' '_')-${VERSION}-py3-none-any.whl"
 SDIST="apache_hamilton-${VERSION}.tar.gz"
 EXTRACTED_DIR="${SRC_TAR%.tar.gz}"
 WORK_DIR="hamilton-rc${RC}-validation"
-RAT_VERSION="0.15"
+RAT_VERSION="0.18"
 RAT_JAR="apache-rat-${RAT_VERSION}.jar"
 
 # Colors for output
@@ -220,7 +220,7 @@ pass_check "Python environment created and release deps installed"
 # =============================================================================
 section "Step 6: Checking License Headers with Apache RAT"
 
-curl -sO "https://repo1.maven.org/maven2/org/apache/rat/apache-rat/${RAT_VERSION}/apache-rat-${RAT_VERSION}.jar"
+curl -fsSLO "https://repo1.maven.org/maven2/org/apache/rat/apache-rat/${RAT_VERSION}/apache-rat-${RAT_VERSION}.jar"
 
 if [ -f "$RAT_JAR" ]; then
     pass_check "Apache RAT downloaded"

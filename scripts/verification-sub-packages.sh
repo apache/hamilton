@@ -109,6 +109,7 @@ done
 # =============================================================================
 section "Package checks: RAT, source rebuilds and functional verification"
 # Run legal-file checks and rebuilds through each package verifier exactly once.
+export RAT_JAR="${RAT_JAR:-$(pwd)/apache-rat-0.18.jar}"
 
 echo "Running individual package verification scripts..."
 echo ""
