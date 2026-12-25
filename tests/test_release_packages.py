@@ -17,8 +17,12 @@
 
 """Check the package boundaries in committed source archives, without publishing anything."""
 
+import hashlib
+import shutil
 import subprocess
+import sys
 import tarfile
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -77,154 +81,227 @@ def test_python_entry_points_ship_their_target_modules(key):
         assert (directory / path.replace(".", "/")).with_suffix(".py").exists(), entry
 
 
-def test_ui_rebuild_replaces_only_staged_assets(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    backend = tmp_path / "ui/backend"
-    assets = backend / "server/build"
-    assets.mkdir(parents=True)
-    (backend / "hamilton_ui").symlink_to("server", target_is_directory=True)
-    (backend / "pyproject.toml").touch()
-    (assets / "stale.js").write_text("original")
-    (tmp_path / "ui/frontend").mkdir()
+def test_ui_staging_replaces_stale_assets_only_in_copy(tmp_path):
+    original = tmp_path / "original"
+    (original / "server/build").mkdir(parents=True)
+    (original / "server/build/stale.js").write_text("original")
+    (original / "hamilton_ui").symlink_to("server", target_is_directory=True)
+    root = tmp_path / "staging"
+    backend = root / "ui/backend"
+    shutil.copytree(original, backend, symlinks=True)
+    frontend = root / "ui/frontend"
+    (frontend / "build").mkdir(parents=True)
+    (frontend / "build/index.html").write_text("fresh")
 
-    def run(command, *, cwd=None, **kwargs):
-        if command == ["npm", "run", "build"]:
-            (cwd / "build").mkdir()
-            (cwd / "build/index.html").write_text("fresh")
-        elif command[0] == "flit":
-            dist = cwd / "dist"
-            dist.mkdir(exist_ok=True)
-            if command[-1] == "sdist":
-                (dist / "apache_hamilton_ui-1.2.3.tar.gz").touch()
-            else:
-                staged = cwd / "hamilton_ui/build"
-                assert (staged / "index.html").read_text() == "fresh"
-                assert not (staged / "stale.js").exists()
-                (dist / "apache_hamilton_ui-1.2.3-py3-none-any.whl").touch()
+    release._stage_ui_assets(root, backend, frontend)
+    assert (backend / "server/build/index.html").read_text() == "fresh"
+    assert not (backend / "server/build/stale.js").exists()
+    assert not (original / "server/build/index.html").exists()
 
-    monkeypatch.setattr(subprocess, "run", run)
-    release.create_release_artifacts(release.PACKAGE_CONFIGS["ui"], "1.2.3", rebuild=True)
-    assert (assets / "stale.js").read_text() == "original"
-    assert not (assets / "index.html").exists()
-
-
-def test_rebuild_replaces_stale_artifacts_without_git_signing_or_svn(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    for name in (
-        "apache-hamilton-1.2.2-incubating-src.tar.gz",
-        "apache_hamilton-1.2.2.tar.gz",
-        "apache_hamilton-1.2.2-py3-none-any.whl",
-        "apache_hamilton-1.2.3-py3-none-any.whl",
-    ):
-        for suffix in ("", ".asc", ".sha512"):
-            (dist / (name + suffix)).touch()
-    (dist / "unrelated.whl").write_text("keep")
-
-    def fake_build(root, config, version):
-        paths = [
-            root / "apache_hamilton-1.2.3.tar.gz",
-            root / "apache_hamilton-1.2.3-py3-none-any.whl",
-        ]
-        for path in paths:
-            path.write_text("new")
-        return paths
-
-    def unexpected_command(*args, **kwargs):
-        pytest.fail(f"Unexpected command during rebuild: {args}")
-
-    monkeypatch.setattr(release, "_build_distributions", fake_build)
-    monkeypatch.setattr(subprocess, "run", unexpected_command)
-    outputs = release.create_release_artifacts(
-        release.PACKAGE_CONFIGS["hamilton"], "1.2.3", rebuild=True
-    )
-    assert {Path(p).name for p in outputs} == {
-        "apache_hamilton-1.2.3.tar.gz",
-        "apache_hamilton-1.2.3-py3-none-any.whl",
-    }
-    assert {p.name for p in dist.iterdir()} == {
-        "unrelated.whl",
-        "apache_hamilton-1.2.3.tar.gz",
-        "apache_hamilton-1.2.3-py3-none-any.whl",
-    }
-    assert (dist / "apache_hamilton-1.2.3-py3-none-any.whl").read_text() == "new"
-
-
-def test_failed_build_keeps_previous_artifacts(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    previous = dist / "apache_hamilton-1.2.2-py3-none-any.whl"
-    previous.write_bytes(b"previous")
-
-    def fail_build(root, config, version):
-        raise RuntimeError("build failed")
-
-    monkeypatch.setattr(release, "_build_distributions", fail_build)
-    with pytest.raises(RuntimeError, match="build failed"):
-        release.create_release_artifacts(release.PACKAGE_CONFIGS["hamilton"], "1.2.3", rebuild=True)
-    assert previous.read_bytes() == b"previous"
-
-
-@pytest.fixture
-def release_cli(tmp_path, monkeypatch):
-    """Exercise real local Git tags in a disposable repo, with no network or GPG."""
-    monkeypatch.chdir(tmp_path)
-    subprocess.run(["git", "init", "-q"], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.org",
-            "commit",
-            "--no-gpg-sign",
-            "--allow-empty",
-            "-qm",
-            "source",
-        ],
-        check=True,
-    )
-    events = []
-    monkeypatch.setattr(release, "get_version_from_file", lambda config: "1.2.3")
-    monkeypatch.setattr(release.shutil, "which", lambda tool: tool)
-
-    def build(config, version, *, sign, rebuild):
-        events.append("signed" if sign else "unsigned")
-        return ["package.whl"]
-
-    def upload(name, version, rc, artifacts, apache_id):
-        assert apache_id == "tester"
-        events.append("upload")
-        return "svn-url"
-
-    monkeypatch.setattr(release, "create_release_artifacts", build)
-    monkeypatch.setattr(release, "svn_upload", upload)
-    monkeypatch.setattr(release, "generate_email_template", lambda *args: events.append("email"))
-    return events
+    (backend / "hamilton_ui").unlink()
+    (backend / "hamilton_ui").symlink_to(original / "server", target_is_directory=True)
+    with pytest.raises(ValueError, match="escapes"):
+        release._stage_ui_assets(root, backend, frontend)
+    assert (original / "server/build/stale.js").read_text() == "original"
 
 
 CLI = ["--package", "hamilton", "1.2.3", "0"]
 TAG = "apache-hamilton-v1.2.3-incubating-RC0"
+SOURCE = "apache-hamilton-1.2.3-incubating-src.tar.gz"
+SDIST = "apache_hamilton-1.2.3.tar.gz"
+WHEEL = "apache_hamilton-1.2.3-py3-none-any.whl"
+ARTIFACTS = {SOURCE, SDIST, WHEEL}
+SIGNED = {name + suffix for name in ARTIFACTS for suffix in ("", ".asc", ".sha512")}
 
 
-@pytest.mark.parametrize(
-    ("flags", "events", "tags"),
-    [
-        ([], ["unsigned"], []),
-        (["tester"], ["unsigned"], []),
-        (["--sign"], ["signed"], []),
-        (["--tag"], ["unsigned"], [TAG]),
-        (["--sign", "--tag"], ["signed"], [TAG]),
-        (["tester", "--sign", "--tag", "--upload"], ["signed", "upload", "email"], [TAG]),
-    ],
-)
-def test_release_steps_are_opt_in(release_cli, flags, events, tags):
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    """Build a minimal project with the same archive inputs as Hamilton."""
+    if not (shutil.which("flit") and shutil.which("twine")):
+        pytest.skip("requires the release dependency group")
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("FLIT_NO_NETWORK", "1")
+    monkeypatch.setattr(release, "SVN_DEV", (tmp_path / "svn").as_uri())
+    monkeypatch.setenv("GNUPGHOME", str(tmp_path / "unused-keyring"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty.gitconfig"))
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.org")
+    Path(".gitignore").write_text("/dist/\n")
+    Path("hamilton").mkdir()
+    Path("hamilton/__init__.py").touch()
+    Path("hamilton/version.py").write_text("VERSION = (1, 2, 3)\n")
+    Path("scripts").mkdir()
+    Path("scripts/apache_release_helper.py").write_bytes(Path(release.__file__).read_bytes())
+    for name in ("LICENSE", "NOTICE", "DISCLAIMER", ".rat-excludes"):
+        Path(name).write_text(name)
+    Path("README.md").write_text("Release test")
+    Path("pyproject.toml").write_text(
+        """[build-system]
+requires = ["flit_core>=3.11,<4"]
+build-backend = "flit_core.buildapi"
+[project]
+name = "apache-hamilton"
+version = "1.2.3"
+description = "Release test"
+requires-python = ">=3.11"
+readme = "README.md"
+[tool.flit.module]
+name = "hamilton"
+[tool.flit.sdist]
+include = ["scripts/**"]
+"""
+    )
+    git("add", ".")
+    git("commit", "-qm", "source")
+    return root / "dist"
+
+
+@pytest.fixture
+def keyring(monkeypatch):
+    if not (shutil.which("gpg") and shutil.which("gpgconf")):
+        pytest.skip("requires GnuPG")
+    # Keep the agent's socket path short, including on macOS.
+    with tempfile.TemporaryDirectory() as home:
+        monkeypatch.setenv("GNUPGHOME", home)
+        try:
+            yield
+        finally:
+            subprocess.run(["gpgconf", "--kill", "gpg-agent"], check=True)
+
+
+@pytest.fixture
+def signing_key(keyring):
+    subprocess.run(
+        [
+            "gpg",
+            "--batch",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase",
+            "",
+            "--quick-generate-key",
+            "Release Test <test@example.org>",
+            "ed25519",
+            "sign",
+            "1d",
+        ],
+        check=True,
+    )
+
+
+@pytest.fixture
+def local_svn(checkout, tmp_path):
+    if not all(shutil.which(tool) for tool in ("svnadmin", "svn", "svnmucc")):
+        pytest.skip("requires local Subversion tools")
+    repo = tmp_path / "svn"
+    subprocess.run(["svnadmin", "create", repo], check=True)
+    parent = f"{repo.as_uri()}/hamilton/apache-hamilton"
+    subprocess.run(["svn", "mkdir", "--parents", "-m", "init", parent], check=True)
+    return parent
+
+
+@pytest.mark.parametrize("flags", [[], ["tester"], ["--tag"]])
+def test_unsigned_release(checkout, flags):
     release.main(CLI + flags)
-    assert release_cli == events
-    assert subprocess.check_output(["git", "tag"], text=True).splitlines() == tags
+    assert {p.name for p in checkout.iterdir()} == ARTIFACTS
+    assert git("tag") == (TAG if "--tag" in flags else "")
+
+
+def test_sign_and_rebuild_without_git(checkout, signing_key, tmp_path):
+    release.main(CLI + ["--sign"])
+    assert not git("tag")
+    assert {p.name for p in checkout.iterdir()} == SIGNED
+    for name in ARTIFACTS:
+        path = checkout / name
+        subprocess.run(["gpg", "--verify", checkout / f"{name}.asc", path], check=True)
+        assert (checkout / f"{name}.sha512").read_text().strip() == hashlib.sha512(
+            path.read_bytes()
+        ).hexdigest()
+
+    with tarfile.open(checkout / SOURCE) as archive:
+        archive.extractall(tmp_path, filter="data")
+    root = tmp_path / SOURCE.removesuffix(".tar.gz")
+    dist = root / "dist"
+    dist.mkdir()
+    for name in SIGNED:
+        (dist / name.replace("1.2.3", "1.2.2")).touch()
+    (dist / WHEEL).touch()
+    (dist / "unrelated.whl").write_text("keep")
+    subprocess.run(
+        [sys.executable, "scripts/apache_release_helper.py", *CLI, "--rebuild"],
+        cwd=root,
+        check=True,
+    )
+    assert {p.name for p in dist.iterdir()} == {WHEEL, SDIST, "unrelated.whl"}
+    for name in (WHEEL, SDIST):
+        assert (dist / name).read_bytes() == (checkout / name).read_bytes()
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+def test_upload_to_local_svn(checkout, signing_key, local_svn, reuse, capsys):
+    if reuse:
+        git("tag", TAG)
+    release.main(CLI + ["tester", "--sign", "--upload"] + ([] if reuse else ["--tag"]))
+    assert git("rev-parse", TAG) == git("rev-parse", "HEAD")
+    url = f"{local_svn}/1.2.3-RC0"
+    assert set(subprocess.check_output(["svn", "list", url], text=True).splitlines()) == SIGNED
+    assert "[VOTE]" in capsys.readouterr().out
+
+
+def test_failed_signing_keeps_previous_release(checkout, keyring, local_svn, capsys):
+    checkout.mkdir()
+    previous = checkout / "apache_hamilton-1.2.2.tar.gz"
+    previous.write_bytes(b"previous")
+    with pytest.raises(ValueError, match="Could not sign"):
+        release.main(CLI + ["tester", "--sign", "--tag", "--upload"])
+    assert list(checkout.iterdir()) == [previous]
+    assert previous.read_bytes() == b"previous"
+    assert not git("tag")
+    assert not subprocess.check_output(["svn", "list", local_svn])
+    assert "[VOTE]" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("tool", ["flit", "twine"])
+def test_rejected_build_keeps_previous_release(checkout, tool, monkeypatch):
+    project = Path("pyproject.toml")
+    if tool == "flit":
+        project.write_text(project.read_text().replace('name = "hamilton"', 'name = "missing"'))
+    else:
+        # Let Twine reject the malformed README instead of stopping at Flit.
+        monkeypatch.setenv("FLIT_ALLOW_INVALID", "1")
+        project.write_text(
+            project.read_text().replace(
+                'readme = "README.md"', 'readme = {file = "README.md", content-type = "text/x-rst"}'
+            )
+        )
+        Path("README.md").write_text(".. invalid-directive:: error\n")
+    git("commit", "-qam", "invalid package")
+    checkout.mkdir()
+    previous = checkout / "apache_hamilton-1.2.2.tar.gz"
+    previous.write_bytes(b"previous")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        release.main(CLI + ["--tag"])
+    assert error.value.cmd[0] == tool
+    assert list(checkout.iterdir()) == [previous]
+    assert previous.read_bytes() == b"previous"
+    assert not git("tag")
+
+
+@pytest.mark.parametrize("filename", ["README.md", "untracked.py"])
+@pytest.mark.parametrize("flag", ["--tag", "--sign"])
+def test_dirty_checkout_blocks_release(checkout, keyring, filename, flag):
+    Path(filename).write_text("changed")
+    with pytest.raises(SystemExit, match="Commit or stash"):
+        release.main(CLI + [flag])
+    assert not checkout.exists()
+    assert not git("tag")
 
 
 @pytest.mark.parametrize(
@@ -232,22 +309,43 @@ def test_release_steps_are_opt_in(release_cli, flags, events, tags):
     [
         ["tester", "--upload"],
         ["--sign", "--upload"],
-        ["tester", "--sign", "--upload"],
         ["--rebuild", "--sign"],
         ["--rebuild", "--tag"],
         ["tester", "--rebuild", "--sign", "--tag", "--upload"],
         ["tester", "--sign", "--tag", "--upl"],
     ],
 )
-def test_invalid_release_steps_fail_before_build(release_cli, flags):
+def test_invalid_release_steps_fail_before_build(checkout, flags, capsys):
+    git("tag", TAG)
     with pytest.raises(SystemExit) as exc:
         release.main(CLI + flags)
-    assert exc.value.code
-    assert not release_cli
-    assert not subprocess.check_output(["git", "tag"])
+    assert exc.value.code == 2
+    if "--upload" in flags and "--rebuild" not in flags:
+        assert "--upload requires" in capsys.readouterr().err
+    assert not checkout.exists()
 
 
-def test_upload_can_reuse_local_tag(release_cli):
-    release.main(CLI + ["--tag"])
-    release.main(CLI + ["tester", "--sign", "--upload"])
-    assert release_cli == ["unsigned", "signed", "upload", "email"]
+def test_upload_requires_local_tag(checkout, keyring, local_svn):
+    with pytest.raises(SystemExit, match="Missing local tag"):
+        release.main(CLI + ["tester", "--sign", "--upload"])
+    assert not checkout.exists()
+    assert not subprocess.check_output(["svn", "list", local_svn])
+
+
+def test_failed_tag_stops_before_upload(checkout, signing_key, local_svn, capsys):
+    # Git cannot create refs/tags/TAG when a child ref already exists.
+    git("tag", f"{TAG}/existing")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        release.main(CLI + ["tester", "--sign", "--tag", "--upload"])
+    assert error.value.cmd[:2] == ["git", "tag"]
+    assert not subprocess.check_output(["svn", "list", local_svn])
+    assert "[VOTE]" not in capsys.readouterr().out
+
+
+def test_failed_svn_does_not_generate_vote(checkout, signing_key, local_svn, tmp_path, capsys):
+    (tmp_path / "svn").rename(tmp_path / "offline")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        release.main(CLI + ["tester", "--sign", "--tag", "--upload"])
+    assert error.value.cmd[0] == "svnmucc"
+    assert git("rev-parse", TAG) == git("rev-parse", "HEAD")
+    assert "[VOTE]" not in capsys.readouterr().out
