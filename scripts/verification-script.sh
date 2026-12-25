@@ -29,19 +29,21 @@ venv/bin/python -I -c "import hamilton; from importlib.metadata import version; 
 tar -xzf "$ARTIFACTS_DIR/$SRC_TAR"
 cd "${SRC_TAR%.tar.gz}"
 uv venv --python "$PYTHON_VERSION"
-uv sync --group test
-uv run --group test --with pytest-timeout pytest tests/ -q \
+# Core ships separately from the local projects in tool.uv.sources.
+source .venv/bin/activate
+uv pip install --group test --no-sources pytest-timeout .
+python -m pytest tests/ -q \
     --deselect tests/plugins/test_plotly_extensions.py::test_plotly_static_writer \
     --timeout=120
-uv run --group test --with pytest-timeout pytest plugin_tests/ -q \
+python -m pytest plugin_tests/ -q \
     --ignore=plugin_tests/h_ray \
     --ignore=plugin_tests/h_spark \
     --ignore=plugin_tests/h_vaex \
     --timeout=120
 
-uv run --group test python examples/hello_world/my_script.py
-uv run --group test python examples/reusing_functions/main.py
-uv run --group test python examples/schema/dataflow.py
-(cd examples/data_quality/simple && uv run --group test python run.py)
-uv run --group test python examples/pandas/materialization/my_script.py
+python examples/hello_world/my_script.py
+python examples/reusing_functions/main.py
+python examples/schema/dataflow.py
+(cd examples/data_quality/simple && python run.py)
+python examples/pandas/materialization/my_script.py
 echo "Finished automated checks for $PACKAGE $VERSION RC$RC. Review the release before voting."
