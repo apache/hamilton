@@ -232,7 +232,9 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     sdist = dist / f"{name}-{version}.tar.gz"
     wheel = dist / f"{name}-{version}-py3-none-any.whl"
     env = os.environ.copy()
-    env.setdefault("SOURCE_DATE_EPOCH", str(int((package / "pyproject.toml").stat().st_mtime)))
+    # Both builds use the commit timestamp stored by git archive. Do not let
+    # an unrelated SOURCE_DATE_EPOCH from the calling shell change the files.
+    env["SOURCE_DATE_EPOCH"] = str(int((package / "pyproject.toml").stat().st_mtime))
     flit = ["flit", "build", "--no-use-vcs"]
     wheel_license = package / "LICENSE-wheel"
     is_ui = config["name"] == "apache-hamilton-ui"
