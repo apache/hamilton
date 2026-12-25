@@ -245,6 +245,17 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
                 subprocess.run(command, cwd=frontend, env=env, check=True)
             _stage_ui_assets(root, package, frontend)
         if wheel_license.exists():
+            # The sdist selects LICENSE-wheel for ordinary Flit builds. Stage the
+            # same text as LICENSE in the disposable release wheel build only.
+            project = package / "pyproject.toml"
+            config_text = project.read_text()
+            wheel_config = config_text.replace(
+                'license-files = ["LICENSE-wheel", "NOTICE", "DISCLAIMER"]',
+                'license-files = ["LICENSE", "NOTICE", "DISCLAIMER"]',
+            )
+            if wheel_config == config_text:
+                raise ValueError(f"Could not stage the wheel license in {project}")
+            project.write_text(wheel_config)
             shutil.copyfile(wheel_license, package / "LICENSE")
         flit.extend(["--format", "wheel"])
 

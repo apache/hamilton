@@ -98,7 +98,7 @@ def signing_key():
 
 
 @pytest.mark.parametrize("key", PROJECTS)
-def test_complete_release(key, checkout, signing_key, tmp_path):
+def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
     project = Path(PROJECTS[key]) / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
     name = "apache-hamilton" if key == "hamilton" else f"apache-hamilton-{key}"
@@ -131,9 +131,18 @@ def test_complete_release(key, checkout, signing_key, tmp_path):
         for filename in ("LICENSE", "NOTICE", "DISCLAIMER", ".rat-excludes", HELPER):
             assert archive.getmember(f"{prefix}/{filename}").isfile()
 
-        archive.extractall(tmp_path, filter="data")
     run("twine", "check", sdist, wheel)
-
+    run(
+        "python",
+        "scripts/verify_apache_artifacts.py",
+        "licenses",
+        "--artifacts-dir",
+        dist,
+        "--rat-jar",
+        rat_jar,
+    )
+    with tarfile.open(source) as archive:
+        archive.extractall(tmp_path, filter="data")
     root = tmp_path / prefix
     run("python", HELPER, "--rebuild", "--package", key, version, "0", cwd=root)
     rebuilt = root / PROJECTS[key] / "dist"
@@ -141,6 +150,21 @@ def test_complete_release(key, checkout, signing_key, tmp_path):
         assert (rebuilt / artifact.name).read_bytes() == artifact.read_bytes()
     assert git("rev-parse", "HEAD") == checkout
     assert not git("status", "--porcelain")
+
+
+@pytest.fixture(scope="session")
+def rat_jar(tmp_path_factory):
+    jar = tmp_path_factory.mktemp("rat") / "apache-rat-0.18.jar"
+    run(
+        "curl",
+        "-fsSL",
+        "--retry",
+        "3",
+        "-o",
+        jar,
+        f"https://repo.maven.apache.org/maven2/org/apache/rat/apache-rat/0.18/{jar.name}",
+    )
+    return jar
 
 
 def test_failed_signing_preserves_previous_release(checkout, signing_key):
