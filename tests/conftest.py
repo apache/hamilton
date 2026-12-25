@@ -21,8 +21,10 @@ import uuid
 
 import pytest
 
+# Run release rehearsals only when this file is explicitly selected.
+collect_ignore = ["test_release_packages.py"]
+
 # Skip tests that require packages not yet available on Python 3.14+
-collect_ignore = []
 if sys.version_info >= (3, 14):
     collect_ignore.extend(
         [

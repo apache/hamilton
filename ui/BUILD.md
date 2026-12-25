@@ -31,7 +31,7 @@ In "mini mode," the frontend React application is built and bundled directly int
 
 ```bash
 # From the repository root
-hamilton-admin-build-ui
+python -m ui.admin build-ui
 ```
 
 This command:
@@ -42,50 +42,13 @@ This command:
 
 **For faster iteration** (skip npm install):
 ```bash
-hamilton-admin-build-ui --skip-install
+python -m ui.admin build-ui --skip-install
 ```
 
-#### Build and Publish to PyPI
+#### Preparing a release
 
-```bash
-# Build UI and publish to TestPyPI
-hamilton-admin-build-and-publish
-
-# Build UI and publish to PyPI (production)
-hamilton-admin-build-and-publish --prod
-```
-
-This command:
-1. Builds the UI (calls `hamilton-admin-build-ui`)
-2. Navigates to `ui/backend/`
-3. Runs `python -m build` to create wheel and sdist
-4. Publishes to PyPI using `twine`
-
-#### Manual Build Process
-
-If you prefer to build manually:
-
-```bash
-# 1. Build frontend
-cd ui/frontend
-npm install
-npm run build
-
-# 2. Copy to backend
-rm -rf ../backend/server/build
-mkdir -p ../backend/server/build
-cp -a build/. ../backend/server/build/
-
-# 3. Build Python package
-cd ../backend
-python -m build
-
-# 4. Verify package contents
-tar -tzf dist/apache-hamilton-ui-*.tar.gz | grep build/
-
-# 5. Publish (optional)
-python -m twine upload --repository testpypi dist/*
-```
+Use the [Apache release helper](../scripts/README.md) to build the source archive,
+sdist and wheel from the committed source, including the frontend attributions.
 
 ### Running Mini Mode
 
@@ -227,16 +190,6 @@ def _build_ui(skip_install: bool = False):
     # 5. cp -a frontend/build/. backend/server/build/
     # 6. Verify critical files exist
 ```
-
-### CLI Entry Points (`pyproject.toml`)
-
-```toml
-[project.scripts]
-hamilton-admin-build-ui = "ui.admin:build_ui"
-hamilton-admin-build-and-publish = "ui.admin:build_and_publish"
-```
-
----
 
 ## Troubleshooting
 
