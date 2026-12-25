@@ -114,7 +114,7 @@ def check_prerequisites(args):
     if args.sign:
         required_tools.append("gpg")
     if args.upload:
-        required_tools.append("svn")
+        required_tools.append("svnmucc")
     if args.package == "ui":
         required_tools.extend(["node", "npm"])
     for tool in required_tools:
@@ -336,57 +336,23 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
     # Include package name in SVN path for multi-package support
     svn_path = f"{SVN_DEV}/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
 
-    try:
-        # Create a new directory for the release candidate.
-        # Tolerate an already-existing directory (e.g. re-running after a
-        # partial upload): mkdir failing because the path exists is not fatal,
-        # we still want to import the files below.
-        print(
-            f"Creating directory for {package_name} {version}-incubating-RC{rc_num}... at {svn_path}"
-        )
-        mkdir_result = subprocess.run(
-            [
-                "svn",
-                "mkdir",
-                "--parents",
-                "-m",
-                f"Creating directory for {package_name} {version}-incubating-RC{rc_num}",
-                svn_path,
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if mkdir_result.returncode != 0:
-            if "already exists" in (mkdir_result.stderr or ""):
-                print(f"Directory already exists at {svn_path}, continuing to import files.")
-            else:
-                print(f"Error creating SVN directory: {mkdir_result.stderr.strip()}")
-                return None
-
-        # Use svn import for the new directory.
-        for file_path in files_to_import:
-            subprocess.run(
-                [
-                    "svn",
-                    "import",
-                    file_path,
-                    f"{svn_path}/{os.path.basename(file_path)}",
-                    "-m",
-                    f"Adding {os.path.basename(file_path)}",
-                    "--username",
-                    apache_id,
-                ],
-                check=True,
-            )
-            print(f"Imported {file_path} to {svn_path}")
-
-        print(f"Artifacts successfully uploaded to: {svn_path}")
-        return svn_path
-
-    except subprocess.CalledProcessError as e:
-        print(f"Error during SVN upload: {e}")
-        print("Make sure you have svn access configured for your Apache ID.")
-        return None
+    # Stage the signed set in a single revision. A retry must use a new RC if the
+    # existing one has already been published for voting.
+    actions = ["mkdir", svn_path]
+    for file_path in files_to_import:
+        actions.extend(["put", file_path, f"{svn_path}/{Path(file_path).name}"])
+    subprocess.run(
+        [
+            "svnmucc",
+            "--username",
+            apache_id,
+            "-m",
+            f"Stage {package_name} {version} RC{rc_num}",
+            *actions,
+        ],
+        check=True,
+    )
+    return svn_path
 
 
 def generate_email_template(package_name: str, version, rc_num, svn_url):

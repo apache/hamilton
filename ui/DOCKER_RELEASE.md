@@ -254,13 +254,13 @@ docker run -p 8241:8241 \
 Apache License 2.0 - See [LICENSE](https://github.com/apache/hamilton/blob/main/LICENSE)
 ```
 
-### Automated Builds
+### Publishing approved images
 
-Consider setting up Docker Hub automated builds:
-
-1. Link GitHub repository to Docker Hub
-2. Configure build rules for tags matching `v*`
-3. Ensure builds use Apache namespace and proper tagging
+After the UI release is promoted, dispatch the **Publish images from a signed
+Hamilton UI release** workflow on main with the approved version. It verifies
+the signatures and SHA512 checksums of the files in ASF release SVN, then uses
+the extracted UI source as the Docker build context. The workflow publishes
+only versioned images. It does not update the latest tag.
 
 ## Release Checklist
 
