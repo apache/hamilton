@@ -344,7 +344,8 @@ def test_failed_tag_stops_before_upload(checkout, signing_key, local_svn, capsys
 
 def test_failed_svn_does_not_generate_vote(checkout, signing_key, local_svn, tmp_path, capsys):
     (tmp_path / "svn").rename(tmp_path / "offline")
-    with pytest.raises(SystemExit, match="SVN upload failed"):
+    with pytest.raises(subprocess.CalledProcessError) as error:
         release.main(CLI + ["tester", "--sign", "--tag", "--upload"])
+    assert error.value.cmd[0] == "svnmucc"
     assert git("rev-parse", TAG) == git("rev-parse", "HEAD")
     assert "[VOTE]" not in capsys.readouterr().out
