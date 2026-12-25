@@ -20,11 +20,13 @@ complex types, many tests are not "true" unit tests. The base cases are
 the original `hash_value()` and the `hash_primitive()` functions.
 """
 
+import collections
 import functools
 import hashlib
 import importlib
 import sys
 import types
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -282,6 +284,47 @@ def test_hash_set():
     expected_hash = "mswHhNBBYN5mv6i-LcEeVw=="
     fingerprint = fingerprinting.hash_set(obj)
     assert fingerprint == expected_hash
+
+
+def test_hash_named_tuples_of_different_classes_differ():
+    class Celsius(NamedTuple):
+        degrees: float
+
+    class Fahrenheit(NamedTuple):
+        degrees: float
+
+    assert fingerprinting.hash_value(Celsius(50.0)) == fingerprinting.hash_value(Celsius(50.0))
+    assert fingerprinting.hash_value(Celsius(50.0)) != fingerprinting.hash_value(Fahrenheit(50.0))
+
+
+@pytest.mark.parametrize(
+    ("base", "elements"),
+    [
+        (list, [1, 2]),
+        (tuple, (1, 2)),
+        (set, {1, 2}),
+        (dict, {"key": 1}),
+        (collections.UserDict, {"key": 1}),
+    ],
+)
+def test_hash_container_subclasses_differ(base, elements):
+    class First(base):
+        pass
+
+    class Second(base):
+        pass
+
+    fingerprints = [fingerprinting.hash_value(cls(elements)) for cls in (base, First, Second)]
+    assert len(set(fingerprints)) == 3
+
+
+def test_hash_ordered_mapping_subclasses_differ():
+    class CustomDict(dict):
+        pass
+
+    fingerprint1 = fingerprinting.hash_mapping({"key": 1}, ignore_order=False)
+    fingerprint2 = fingerprinting.hash_mapping(CustomDict(key=1), ignore_order=False)
+    assert fingerprint1 != fingerprint2
 
 
 def test_hash_numpy():
