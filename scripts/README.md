@@ -449,3 +449,24 @@ flit build --no-use-vcs --format wheel
 uv pip install dist/apache_hamilton-*.whl
 python -c "import hamilton; print(hamilton.version.VERSION)"
 ```
+
+## Rehearse all five releases locally
+
+From the repository root, run the same signed release checks for core, SDK,
+UI, LSP and Contrib. Install Git, uv, GnuPG, Java 17, curl and Node.js 24
+with npm first. The suite downloads Apache RAT once, checks legal files
+and scans both source archives. Allow network access for dependencies.
+
+```bash
+uv run --no-project --python 3.11 --with pytest python -m pytest -v tests/test_release_packages.py
+```
+
+Each case clones the current commit, installs the release group and runs
+the helper with `--sign --tag` using a temporary GPG key. It checks the
+nine files and the local tag, rebuilds from the source archive, compares
+both Python distributions and exercises the installed wheel outside the
+checkout. No tag is pushed and nothing is staged on SVN. Commit changes
+before testing them. Ordinary `pytest tests/` runs omit these builds.
+
+To rehearse one package, select its pytest case, for example
+`'tests/test_release_packages.py::test_complete_release[ui]'`.
