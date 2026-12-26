@@ -23,3 +23,6 @@ original_script\.py
 
 # PKG-INFO (generated metadata)
 PKG-INFO
+
+# PEP 561 marker (empty file, cannot carry a license header)
+.*\.typed
