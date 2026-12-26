@@ -39,6 +39,19 @@ def test_copy_func():
     assert cloned_func(1) == foo(1)
 
 
+def test_copy_func_copies_keyword_only_defaults():
+    """Tests that the copy has its own keyword-only defaults"""
+
+    def foo(bar: int, *, baz: int = 2) -> int:
+        return bar + baz
+
+    cloned_func = ad_hoc_utils._copy_func(foo)
+
+    assert cloned_func(1) == foo(1)
+    assert cloned_func.__kwdefaults__ == {"baz": 2}
+    assert cloned_func.__kwdefaults__ is not foo.__kwdefaults__
+
+
 def test_create_temporary_module_keeps_keyword_only_defaults():
     """Tests that a keyword-only parameter with a default is still an optional input"""
 
