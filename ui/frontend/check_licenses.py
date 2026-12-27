@@ -145,9 +145,10 @@ def render(files: dict[str, bytes]) -> tuple[str, bytes]:
             credit = f"{icon_licenses[family]}\n{entry['projectUrl']}\n{entry['licenseUrl']}"
             if entry["license"] == "MIT":
                 notice = UI / "icon-licenses" / f"{family}.txt"
-                if not notice.is_file() or not notice.read_text().strip():
+                text = notice.read_text().strip() if notice.is_file() else ""
+                if not text:
                     raise ValueError(f"Missing MIT notice for react-icons/{family}")
-                credit += "\n" + notice.read_text().strip()
+                credit += "\n" + text
             elif entry["license"].startswith("CC BY"):
                 creator = {"fa": "Fonticons, Inc.", "vsc": "Microsoft"}.get(family)
                 if not creator:

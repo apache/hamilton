@@ -155,3 +155,24 @@ def test_wheel_credits_and_sources(icon_bundle, monkeypatch):
     pack()
     with pytest.raises(ValueError, match="Embedded source content"):
         checker.main()
+
+
+def test_vite_preload_credit_excludes_build_dependencies(tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "UI", tmp_path)
+    vite = tmp_path / "node_modules/vite"
+    vite.mkdir(parents=True)
+    (vite / "package.json").write_text('{"name":"vite","version":"8","license":"MIT"}')
+    (vite / "LICENSE.md").write_text(
+        "Vite core notice\n# Licenses of bundled dependencies\nBuild-only notice"
+    )
+    inventory, report = checker.render(
+        {
+            "css-inputs.json": b"[]",
+            "app.css": b"styles",
+            "app.js": b'new Event("vite:preloadError")',
+            "app.js.map": b'{"sources":[]}',
+        }
+    )
+    assert json.loads(inventory)["packages"] == {"vite@8": "MIT"}
+    assert b"Vite core notice" in report
+    assert b"Build-only notice" not in report

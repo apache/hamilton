@@ -30,7 +30,7 @@ export default defineConfig({
       name: 'hamilton-css-inputs',
       apply: 'build',
       generateBundle() {
-        const inputs = [...this.getModuleIds()]
+        const inputs = Array.from(this.getModuleIds())
           .map((id) => path.relative(__dirname, id).split(path.sep).join('/'))
           .filter((id) => id.startsWith('node_modules/') && /\.css($|\?)/.test(id))
           .sort()
