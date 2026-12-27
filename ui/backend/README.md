@@ -30,6 +30,12 @@ under the License.
 `apache-hamilton-ui` is the tracking server and web application for visualizing, monitoring, and
 debugging Apache Hamilton dataflow DAGs.
 
+The bundled frontend uses [Font Awesome 5](https://fontawesome.com/) by
+Fonticons, Inc. and [VS Code Codicons](https://github.com/microsoft/vscode-codicons)
+by Microsoft under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+React Icons converts the original SVGs to React components. See
+`hamilton_ui/build/THIRD-PARTY-LICENSES.txt` in the release wheel for full credits.
+
 ## Features
 
 - Visualize Hamilton DAGs and their execution history

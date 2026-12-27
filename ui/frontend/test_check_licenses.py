@@ -16,6 +16,8 @@
 # under the License.
 
 import json
+import sys
+from zipfile import ZipFile
 
 import check_licenses as checker
 import pytest
@@ -72,9 +74,84 @@ def test_reviewed_inventory_and_packaged_text_must_match(files, tmp_path, monkey
     inventory = tmp_path / "inventory"
     inventory.write_text("known")
     monkeypatch.setattr(checker, "INVENTORY", inventory)
-    with pytest.raises(ValueError, match="inventory changed"):
+    with pytest.raises(ValueError, match="inventory changed") as exc:
         checker.verify(files, "changed", b"report")
+    assert "-known" in str(exc.value) and "+changed" in str(exc.value)
     with pytest.raises(ValueError, match="Missing or stale"):
         checker.verify(files, "known", b"report")
     files[checker.ATTRIBUTIONS] = b"report"
     checker.verify(files, "known", b"report")
+
+
+def test_generated_inputs(files):
+    files["assets/a.js"] = b'new Event("vite:preloadError")'
+    files["css-inputs.json"] = b'["node_modules/@tailwindcss/forms"]'
+    packages, _, _ = checker.bundle_inputs(files)
+    assert "node_modules/vite" in packages
+    assert "node_modules/@tailwindcss/forms" in packages
+    assert "node_modules/@tailwindcss/typography" not in packages
+
+
+@pytest.fixture
+def icon_bundle(tmp_path, monkeypatch):
+    monkeypatch.setattr(checker, "UI", tmp_path)
+    monkeypatch.setattr(checker, "INVENTORY", tmp_path / "bundle-licenses.json")
+    icons = tmp_path / "node_modules/react-icons"
+    (icons / "lib").mkdir(parents=True)
+    (icons / "package.json").write_text('{"name":"react-icons","version":"1","license":"MIT"}')
+    (icons / "LICENSE").write_text("React Icons notice")
+    entry = dict(
+        id="ai", name="Ant Design Icons", license="MIT", projectUrl="project", licenseUrl="url"
+    )
+    manifest = icons / "lib/iconsManifest.js"
+    manifest.write_text("exports.IconsManifest = " + json.dumps([entry]))
+    (tmp_path / "icon-licenses").mkdir()
+    (tmp_path / "icon-licenses/ai.txt").write_text("Ant UED notice")
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "css-inputs.json").write_text("[]")
+    (build / "styles.css").write_text("styles")
+    (build / "app.js").write_text("chunk")
+    (build / "app.js.map").write_text('{"sources":["node_modules/react-icons/ai/index.mjs"]}')
+    monkeypatch.setattr(sys, "argv", ["check_licenses.py", "--update"])
+    return manifest, entry
+
+
+@pytest.mark.parametrize("change", [{"license": "CC BY 3.0"}, {"licenseUrl": ""}])
+def test_update_rejects_unreviewed_icons(icon_bundle, change):
+    manifest, entry = icon_bundle
+    manifest.write_text("exports.IconsManifest = " + json.dumps([entry | change]))
+    with pytest.raises(ValueError, match="Review attribution for react-icons/ai"):
+        checker.main()
+    assert not checker.INVENTORY.exists()
+
+
+def test_update_requires_icon_notice(icon_bundle):
+    (checker.UI / "icon-licenses/ai.txt").unlink()
+    with pytest.raises(ValueError, match="Missing MIT notice"):
+        checker.main()
+
+
+def test_wheel_credits_and_sources(icon_bundle, monkeypatch):
+    checker.main()
+    build = checker.UI / "build"
+    report = build / checker.ATTRIBUTIONS
+    assert "Ant UED notice" in report.read_text()
+    wheel = checker.UI / "test.whl"
+    monkeypatch.setattr(sys, "argv", ["check_licenses.py", "--wheel", str(wheel)])
+
+    def pack():
+        with ZipFile(wheel, "w") as archive:
+            for path in build.iterdir():
+                archive.write(path, checker.WHEEL_PREFIX + path.name)
+
+    pack()
+    checker.main()
+    report.write_text("stale")
+    pack()
+    with pytest.raises(ValueError, match="Missing or stale"):
+        checker.main()
+    (build / "app.js.map").write_text('{"sources": ["icons"], "sourcesContent": ["original"]}')
+    pack()
+    with pytest.raises(ValueError, match="Embedded source content"):
+        checker.main()

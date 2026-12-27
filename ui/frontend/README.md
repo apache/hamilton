@@ -39,10 +39,17 @@ Run `python3 check_licenses.py --wheel PATH` with the same npm installation
 to verify the wheel using its own source maps and attribution file.
 
 The inventory covers every emitted JavaScript source map, the generated
-Rolldown runtime, Vite stylesheet inputs, Tailwind plugins, react-icons
+Rolldown runtime, Vite preload helper, stylesheet inputs, Tailwind plugins, react-icons
 families and hashes of standalone assets. The npm package for
 `@uiw/react-json-view` omits its [upstream MIT text](https://github.com/uiwjs/react-json-view/blob/main/LICENSE),
 so we include that version's attribution in `uiw-license.txt`.
+
+Keep source paths in the maps for inventory checks and exclude embedded source
+text from the wheel. Tailwind and Vite share `tailwind-plugins.json` so the
+wheel records the plugins used to generate CSS. For MIT icon families,
+`icon-licenses/<family>.txt` contains the source URL and upstream notice.
+On React Icons updates, compare the versions in its README with these sources
+and review the credits for the CC BY icons in the backend README.
 
 When the check flags drift, run `npm run licenses -- --update` locally.
 Inspect the inventory diff and generated attribution file before committing.

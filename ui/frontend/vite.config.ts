@@ -18,6 +18,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import tailwindPlugins from './tailwind-plugins.json'
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -36,7 +37,10 @@ export default defineConfig({
         this.emitFile({
           type: 'asset',
           fileName: 'css-inputs.json',
-          source: JSON.stringify(inputs),
+          source: JSON.stringify([
+            ...inputs,
+            ...['tailwindcss', ...tailwindPlugins].map((name) => 'node_modules/' + name),
+          ]),
         })
       },
     },
@@ -51,6 +55,7 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
+        sourcemapExcludeSources: true,
         // Split vendor chunks for better caching. Vite 8's rolldown-based
         // bundler requires manualChunks to be a function rather than an
         // object of arrays.

@@ -6,7 +6,7 @@
     "manifest.json": "bf7c31eaa7bab3d349de81bed715e08644747342220959c2ca538c646acb423d",
     "robots.txt": "90d24bc3bf698ac1e173739502298ccca72adf1f564fab05f484b8c48d1cadd2"
   },
-  "attributionSha256": "3f35a89a2d7106e21002a75901810a8e56d7bfc781e986eb2daa4f6342bdba19",
+  "attributionSha256": "911961466c7e78c59e1bc026ad8b888922e21596ee329c7bf6907818fe36a06b",
   "iconFamilies": {
     "ai": "Ant Design Icons (MIT)",
     "bi": "BoxIcons (MIT)",
@@ -180,6 +180,7 @@
     "use-sync-external-store@1.6.0": "MIT",
     "vfile-message@4.0.3": "MIT",
     "vfile@6.0.3": "MIT",
+    "vite@8.4.4": "MIT",
     "web-vitals@2.1.4": "Apache-2.0",
     "zustand@4.5.7": "MIT"
   }

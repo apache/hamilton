@@ -241,18 +241,18 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
         for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
             subprocess.run(command, cwd=frontend, env=env, check=True)
         _stage_ui_assets(root, package, frontend)
-        flit.extend(["--format", "wheel"])
-
-    subprocess.run(flit, cwd=package, env=env, check=True)
-    for path in (sdist, wheel):
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing build output: {path}")
-    if is_ui:
+        subprocess.run([*flit, "--format", "wheel"], cwd=package, env=env, check=True)
         subprocess.run(
             [sys.executable, "check_licenses.py", "--wheel", wheel.resolve()],
             cwd=frontend,
             check=True,
         )
+    else:
+        subprocess.run(flit, cwd=package, env=env, check=True)
+
+    for path in (sdist, wheel):
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing build output: {path}")
     subprocess.run(["twine", "check", sdist, wheel], check=True)
     return [sdist, wheel]
 

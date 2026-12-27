@@ -77,9 +77,5 @@ module.exports = {
       },
     },
   },
-  plugins: [
-    require("@tailwindcss/forms"),
-    require("@tailwindcss/typography"),
-    require("tailwind-scrollbar-hide"),
-  ],
+  plugins: require("./tailwind-plugins.json").map((name) => require(name)),
 };

@@ -18,6 +18,7 @@
 """Inventory the Vite output, then generate or verify its third-party attributions."""
 
 import argparse
+import difflib
 import hashlib
 import json
 import re
@@ -53,8 +54,14 @@ def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str], dict[str
         if name.endswith(".js.map"):
             if name[:-4] not in files:
                 raise ValueError(f"Orphan source map: {name}")
-            sources.update(json.loads(data)["sources"])
+            source_map = json.loads(data)
+            if any(source_map.get("sourcesContent") or []):
+                raise ValueError(f"Embedded source content in {name}")
+            sources.update(source_map["sources"])
         elif name.endswith((".js", ".mjs", ".cjs")):
+            # Vite injects its dynamic import helper without a mapped module.
+            if b"vite:preloadError" in data:
+                sources.add("node_modules/vite")
             if re.fullmatch(r"assets/rolldown-runtime-[\w-]+\.js", name):
                 # The generated runtime has no source map.
                 sources.add("node_modules/rolldown")
@@ -73,10 +80,6 @@ def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str], dict[str
             packages.add(path)
             if path.endswith("/react-icons") and not relative.startswith("lib/"):
                 icons.add(relative.split("/")[0])
-    # Tailwind generates CSS directly, outside the JS module graph.
-    packages.add("node_modules/tailwindcss")
-    for plugin in re.findall(r'require\("([^"]+)"\)', (UI / "tailwind.config.js").read_text()):
-        packages.add("node_modules/" + plugin)
     return packages, icons, assets
 
 
@@ -97,6 +100,14 @@ def package_license(directory: Path) -> tuple[str, str, str]:
     if key == "@uiw/react-json-view@2.0.0-alpha.41" and not texts:
         # https://github.com/uiwjs/react-json-view/blob/main/LICENSE
         texts.append((UI / "uiw-license.txt").read_text().strip())
+    if package["name"] == "vite":
+        # Only the core preload helper ships, not Vite's build-time dependencies.
+        core, marker, _ = (
+            (directory / "LICENSE.md").read_text().partition("# Licenses of bundled dependencies")
+        )
+        if not marker:
+            raise ValueError(f"Review core license for {key}")
+        texts = [core.strip()]
     if not any(texts):
         raise ValueError(f"Missing license text for {key}")
     for file in sorted(directory.iterdir()):
@@ -131,9 +142,20 @@ def render(files: dict[str, bytes]) -> tuple[str, bytes]:
             } or not entry.get("licenseUrl"):
                 raise ValueError(f"Review attribution for react-icons/{family}")
             icon_licenses[family] = f"{entry['name']} ({entry['license']})"
-            sections.append(
-                f"{icon_licenses[family]}\n{entry['projectUrl']}\n{entry['licenseUrl']}"
-            )
+            credit = f"{icon_licenses[family]}\n{entry['projectUrl']}\n{entry['licenseUrl']}"
+            if entry["license"] == "MIT":
+                notice = UI / "icon-licenses" / f"{family}.txt"
+                if not notice.is_file() or not notice.read_text().strip():
+                    raise ValueError(f"Missing MIT notice for react-icons/{family}")
+                credit += "\n" + notice.read_text().strip()
+            elif entry["license"].startswith("CC BY"):
+                creator = {"fa": "Fonticons, Inc.", "vsc": "Microsoft"}.get(family)
+                if not creator:
+                    raise ValueError(f"Review attribution for react-icons/{family}")
+                credit += (
+                    f"\nIcons by {creator}, converted from SVG to React components by React Icons."
+                )
+            sections.append(credit)
     report = ("\n\n".join(sections) + "\n").encode()
     data = {
         "packages": inventory,
@@ -145,9 +167,18 @@ def render(files: dict[str, bytes]) -> tuple[str, bytes]:
 
 
 def verify(files: dict[str, bytes], inventory: str, report: bytes) -> None:
-    if INVENTORY.read_text() != inventory:
+    expected = INVENTORY.read_text()
+    if expected != inventory:
+        diff = difflib.unified_diff(
+            expected.splitlines(keepends=True),
+            inventory.splitlines(keepends=True),
+            fromfile=INVENTORY.name,
+            tofile="built bundle",
+            n=1,
+        )
         raise ValueError(
-            "Bundle inventory changed. Review npm run licenses -- --update and its diff."
+            "Bundle inventory changed. Review before running npm run licenses -- --update.\n"
+            + "".join(diff)
         )
     if files.get(ATTRIBUTIONS) != report:
         raise ValueError(f"Missing or stale {ATTRIBUTIONS}")
