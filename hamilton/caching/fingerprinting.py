@@ -41,6 +41,7 @@ import functools
 import logging
 import sys
 from collections.abc import Mapping, Sequence, Set
+from enum import Enum
 from typing import TYPE_CHECKING
 
 from hamilton.experimental import h_databackends
@@ -191,6 +192,29 @@ def hash_primitive(obj, *args, **kwargs) -> str:
     Primitive type returns a hash and doesn't have to handle depth.
     """
     return _hash_bytes(f"{type(obj).__name__}:{obj}".encode())
+
+
+@hash_value.register(Enum)
+def hash_enum(obj, *args, depth: int = 0, **kwargs) -> str:
+    """Hash the class, the name, the value and any other attribute of an enum member.
+
+    The base case can't do this because `__objclass__` holds the class itself, which is
+    unhashable. `_sort_order_` is only the position of the member, and `_inverted_` appears
+    on a flag once ``~`` was used on it.
+
+    Members that are also an int or a str, such as ``IntEnum``, use :func:`hash_primitive`.
+    """
+    if depth > MAX_DEPTH:
+        return UNHASHABLE
+
+    skipped = ("__objclass__", "_sort_order_", "_inverted_")
+    attributes = {k: v for k, v in vars(obj).items() if k not in skipped}
+    hashed_attributes = hash_value(attributes, depth=depth + 1)
+    # See hash_sequence: an unhashable part must not fold into a structural hash.
+    if hashed_attributes == UNHASHABLE:
+        return UNHASHABLE
+    cls = type(obj)
+    return _hash_bytes(f"{cls.__module__}.{cls.__qualname__}:{hashed_attributes}".encode())
 
 
 @hash_value.register(bytes)
