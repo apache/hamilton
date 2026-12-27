@@ -851,6 +851,29 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
         assert results["total"] == 3
 
 
+def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
+    """A new LazyFrame often gets the memory address of the one from the run before."""
+    polars = pytest.importorskip("polars")
+
+    def data(limit: int) -> polars.LazyFrame:
+        return polars.LazyFrame({"x": range(10)}).filter(polars.col("x") >= limit)
+
+    def rows(data: polars.LazyFrame) -> int:
+        return data.collect().height
+
+    module = ad_hoc_utils.create_temporary_module(data, rows)
+    dr = driver.Builder().with_modules(module).with_cache(path=str(tmp_path)).build()
+
+    results = [dr.execute(["rows"], inputs={"limit": limit})["rows"] for limit in range(10)]
+    assert results == [10 - limit for limit in range(10)]
+
+    # the same input still comes from the cache
+    assert dr.execute(["rows"], inputs={"limit": 3}) == {"rows": 7}
+    logs = dr.cache.logs(run_id=dr.cache.last_run_id, level="debug")
+    events = [event.event_type for name in ("data", "rows") for event in logs[name]]
+    assert CachingEventType.EXECUTE_NODE not in events
+
+
 def test_unhashable_result_persists_across_drivers_and_refresh(tmp_path):
     calls = []
 
