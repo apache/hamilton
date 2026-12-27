@@ -17,27 +17,26 @@
      under the License.
 -->
 
-# Policy on source versus distribution
+# What goes to SVN and PyPI
 
-Apache Hamilton is an apache-incubating project. As such, we intend to follow all Apache guidelines to
-both the spirit and (when applicable) the letter.
+Vote on the **official Apache source archive**, the file ending in
+`-incubating-src.tar.gz`. The other tarball is the Python source distribution
+(sdist). For example, a core release produces these three files.
 
-That said, there is occasional ambiguity. Thus we aim to clarify with a reasonable and consistently maintained
-approach. The question that we found most ambiguous when determining our release process is:
-1. What counts as source code, and should thus be included in the "sdist" (the source-only distribution)
-2. What should be included in the build?
+| Artifact | Filename | Destination |
+| --- | --- | --- |
+| Official Apache source for voting and rebuilding | `apache-hamilton-1.90.0-incubating-src.tar.gz` | Apache SVN |
+| Python source distribution (sdist) | `apache_hamilton-1.90.0.tar.gz` | Apache SVN and PyPI |
+| Python wheel | `apache_hamilton-1.90.0-py3-none-any.whl` | Apache SVN and PyPI |
 
-Specifically, we set the following guidelines:
-
-| | source (to vote on) -- tar.gz | sdist -- source used to build | whl file | Reasoning |
-|---|---|---|---|---|
-| Build Scripts | Y | Y | N | Included in tar.gz and sdist as they are needed to reproduce the build, but not in the whl. These are only meant to be consumed by developers/pod members. |
-| Library Source code | Y | Y | Y | Core library source code is included in all three distributions: tar.gz, sdist, and whl. |
-| Tests (unit + plugin) | Y | Y | N | We expect users/PMC to download the source distribution, build from source, run the tests, and validate. Thus we include in the tar.gz and sdist, but not in the whl. |
-| READMEs | Y | Y | Y | Standard project metadata files (README.md, LICENSE, NOTICE, DISCLAIMER) are included in all three distributions. |
-| Documentation | Y | N | N | Documentation source is included in the tar.gz for voters to review, but not in the sdist or whl as it is not needed for building or using the package. |
-| Representative Examples | Y | Y | N | A curated set of examples are included in tar.gz and sdist so voters can verify Hamilton works end-to-end. Not in the whl as they serve as documentation/verification only. |
-| Other Examples | Y | N | N | These are included in the tar.gz for voters to review but not included in the sdist or whl. |
+The PPMC and mentors agreed to retain both Python convenience distributions
+on SVN so reviewers can compare them with the exact files published on PyPI.
+Keep their filenames and bytes unchanged. [PEP 625](https://peps.python.org/pep-0625/)
+defines the sdist filename and [PEP 427](https://peps.python.org/pep-0427/)
+defines the wheel filename. Neither format allows an extra `-incubating`
+suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
+`incubating` in the release version. Only the official Apache archive carries
+that label.
 
 # Packages
 
@@ -77,7 +76,7 @@ We recommend using [uv](https://docs.astral.sh/uv/) for Python environment manag
 
 - Python 3.11+
 - `uv` ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
-- The build and upload tools in the `release` dependency group of `pyproject.toml`, installed below with `uv sync --group release`
+- The build and upload tools in the `release` dependency group of `pyproject.toml`
 - GPG key configured for signing
 - Node.js + npm for UI builds (only needed for the `ui` package)
 - Apache RAT jar for license checking (optional, for verification)
@@ -88,7 +87,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Create a virtual environment with build dependencies
 uv venv --python 3.11
-uv sync --group release
+uv pip install --group release --no-sources
+source .venv/bin/activate
 
 # Verify GPG setup
 gpg --list-secret-keys
@@ -97,8 +97,10 @@ gpg --list-secret-keys
 export GPG_TTY=$(tty)
 ```
 
-Note: all commands below use `uv run` which automatically activates the `.venv` environment.
-If you prefer, you can instead `source .venv/bin/activate` and omit the `uv run` prefix.
+Run the release commands in the activated environment. This installs only
+the release tools without creating a root `uv.lock`. Project-mode `uv run`
+or `uv sync` can create that file, which blocks signing and tagging in a
+checkout where the lockfile is untracked.
 
 ## Building a Release
 
@@ -111,32 +113,22 @@ export PACKAGE_KEY=hamilton  # one of: hamilton, sdk, lsp, contrib, ui
 export APACHE_ID=your_apache_id
 ```
 
-The main release script is `scripts/apache_release_helper.py`:
+By default the helper builds the official Apache source, sdist and wheel in
+the package's `dist/` directory. It does not sign, create a tag or upload.
 
 ```bash
-uv run python scripts/apache_release_helper.py \
-    --package ${PACKAGE_KEY} ${VERSION} ${RC} ${APACHE_ID}
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC"
 ```
 
-The script will:
-1. Check prerequisites (`flit`, `gpg`, `svn`)
-2. Validate the version in the source matches the version you specified
-3. Create a git tag (e.g., `apache-hamilton-v${VERSION}-incubating-RC${RC}`)
-4. Build the sdist (`.tar.gz`) and wheel (`.whl`) using `flit build --no-use-vcs`
-5. Validate the wheel with `twine check`
-6. Sign all artifacts with GPG and generate SHA512 checksums
-7. Upload to Apache SVN dist/dev
-8. Print a vote email template
+Each invocation builds fresh artifacts. Add `--sign` for GPG signatures and
+SHA512 checksums, `--tag` to create the local RC tag, or both to rehearse
+locally. The helper never pushes a Git tag. An existing tag must match HEAD.
 
-Output lands in the `dist/` directory under the package's working directory.
-
-### Dry Run
-
-To build and sign artifacts without uploading to SVN or creating a git tag:
+Only after local verification, explicitly stage the signed candidate on SVN.
+This requires `--sign`, an Apache ID and either the matching tag or `--tag`.
 
 ```bash
-uv run python scripts/apache_release_helper.py \
-    --package ${PACKAGE_KEY} ${VERSION} ${RC} ${APACHE_ID} --no-sign
+python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
 ```
 
 ### After the Vote Passes
@@ -176,7 +168,7 @@ For a package other than `hamilton`, the release script wrote its artifacts to `
 
 ```bash
 PACKAGE_UNDERSCORE=$(echo ${PACKAGE} | tr '-' '_')
-uv run twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE}-${VERSION}-incubating-src.tar.gz
+twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
 ```
 
 #### 3. Build and upload the redirect package
@@ -186,10 +178,10 @@ Each `apache-hamilton*` package keeps its old `sf-hamilton*` name on PyPI as a t
 Each redirect's directory, `${REDIRECT}-redirect/`, contains a `pyproject.toml.template` with placeholders for the version, the supported Python versions and the name of the package it redirects to. Its build script renders `pyproject.toml` from it with `scripts/render_redirect_pyproject.py`, which fills in the version you pass and copies the supported Python versions and every extra from `${PACKAGE}`'s `pyproject.toml`. It stops if that version is not the one `${PACKAGE}`'s `pyproject.toml` declares, so build it from the release's checkout. It then builds and validates the package:
 
 ```bash
-uv run ${REDIRECT}-redirect/build.sh ${VERSION}
+${REDIRECT}-redirect/build.sh ${VERSION}
 
 # Upload
-uv run twine upload ${REDIRECT}-redirect/dist/$(echo ${REDIRECT} | tr '-' '_')-${VERSION}*
+twine upload ${REDIRECT}-redirect/dist/$(echo ${REDIRECT} | tr '-' '_')-${VERSION}*
 ```
 
 #### 4. Sanity check the PyPI uploads
@@ -213,7 +205,7 @@ python -c "import hamilton; import graphviz; print('OK')"
 #### 5. Send announcement emails
 
 ```bash
-uv run python scripts/generate_announce_email.py \
+python scripts/generate_announce_email.py \
     --package ${PACKAGE_KEY} --version ${VERSION} --rc ${RC} \
     --tag ${TAG} \
     --binding-votes 3 --nonbinding-votes 1
@@ -292,10 +284,12 @@ export VERSION=1.90.0  # adjust to the version being voted on
 export RC=0
 export PACKAGE=apache-hamilton  # or apache-hamilton-sdk, etc.
 
-# Derived names (dashes for tarball, underscores for wheel)
+# The two Python distributions use the normalized package name.
+export PYTHON_NAME=$(echo "$PACKAGE" | tr '-' '_')
 export SRC_TAR=${PACKAGE}-${VERSION}-incubating-src.tar.gz
-export WHEEL_NAME=$(echo ${PACKAGE} | tr '-' '_')-${VERSION}-py3-none-any.whl
-export EXTRACTED_DIR=$(echo ${PACKAGE} | tr '-' '_')-${VERSION}
+export SDIST=${PYTHON_NAME}-${VERSION}.tar.gz
+export WHEEL_NAME=${PYTHON_NAME}-${VERSION}-py3-none-any.whl
+export EXTRACTED_DIR=${SRC_TAR%.tar.gz}
 
 # Download all artifacts from SVN
 svn export https://dist.apache.org/repos/dist/dev/incubator/hamilton/${PACKAGE}/${VERSION}-RC${RC}/ hamilton-rc${RC}
@@ -308,6 +302,10 @@ gpg --import KEYS
 
 ### Step 2: Extract and Set Up
 
+These manual steps apply to core. Its archive excludes the sibling projects
+referenced by `tool.uv.sources`. Install the dependency groups with
+`--no-sources` and use the activated environment throughout verification.
+
 ```bash
 # Extract the source archive
 tar -xzf ${SRC_TAR}
@@ -315,7 +313,8 @@ cd ${EXTRACTED_DIR}/
 
 # Create a fresh environment and install build tools
 uv venv --python 3.11 --clean
-uv sync --group release
+source .venv/bin/activate
+uv pip install --group release --no-sources
 
 # Download Apache RAT for license verification
 curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
@@ -330,34 +329,36 @@ The script looks for artifacts in a `dist/` directory by default, so first copy 
 # Copy artifacts into dist/ so the verification script can find them
 mkdir -p dist
 cp ../${SRC_TAR}* dist/
+cp ../${SDIST}* dist/
 cp ../${WHEEL_NAME}* dist/
 
 # Verify everything (signatures + checksums + license headers)
-uv run python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.15.jar
 ```
 
 You can also run individual checks:
 
 ```bash
 # Signatures and checksums only
-uv run python scripts/verify_apache_artifacts.py signatures
+python scripts/verify_apache_artifacts.py signatures
 
 # License headers only
-uv run python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.15.jar
 
 # Validate wheel metadata
-uv run python scripts/verify_apache_artifacts.py twine-check
+python scripts/verify_apache_artifacts.py twine-check
 
 # Inspect artifact contents
-uv run python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
-uv run python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
+python scripts/verify_apache_artifacts.py list-contents dist/${SRC_TAR}
+python scripts/verify_apache_artifacts.py list-contents dist/${SDIST}
+python scripts/verify_apache_artifacts.py list-contents dist/${WHEEL_NAME}
 ```
 
 ### Step 4: Build from Source
 
 ```bash
 # Build the wheel from source
-uv run flit build --no-use-vcs
+flit build --no-use-vcs
 
 # Install the wheel you just built
 uv pip install dist/${WHEEL_NAME}
@@ -367,15 +368,15 @@ uv pip install dist/${WHEEL_NAME}
 
 ```bash
 # Install test dependencies
-uv sync --group test
+uv pip install --group test --no-sources pytest-timeout
 
 # Run core unit tests
-uv run pytest tests/ -x -q
+python -m pytest tests/ -x -q
 
 # Run plugin tests
 # Note: some plugin tests require optional dependencies (ray, spark, vaex).
 # Exclude any that are not installed in your environment:
-uv run pytest plugin_tests/ -x -q \
+python -m pytest plugin_tests/ -x -q \
     --ignore=plugin_tests/h_ray \
     --ignore=plugin_tests/h_spark \
     --ignore=plugin_tests/h_vaex
@@ -387,21 +388,21 @@ The source archive includes representative examples to verify Hamilton works end
 
 ```bash
 # Hello World (no extra deps)
-uv run python examples/hello_world/my_script.py
+python examples/hello_world/my_script.py
 
 # Data Quality with Pandera (must run from its directory for CSV data file)
 cd examples/data_quality/simple
-uv run python run.py
+python run.py
 cd ../../..
 
 # Function Reuse
-uv run python examples/reusing_functions/main.py
+python examples/reusing_functions/main.py
 
 # Schema Validation
-uv run python examples/schema/dataflow.py
+python examples/schema/dataflow.py
 
 # Materialization (Pandas)
-uv run python examples/pandas/materialization/my_script.py
+python examples/pandas/materialization/my_script.py
 ```
 
 ### Manual Signature Verification (alternative to Step 3)
@@ -413,12 +414,14 @@ If you prefer to verify signatures and checksums manually instead of using the v
 
 # Verify GPG signatures
 gpg --verify ${SRC_TAR}.asc ${SRC_TAR}
+gpg --verify ${SDIST}.asc ${SDIST}
 gpg --verify ${WHEEL_NAME}.asc ${WHEEL_NAME}
 
 # Verify SHA512 checksums
 # Note: the .sha512 files contain only the raw hash (no filename),
 # so `shasum -c` won't work. Compare hashes manually instead:
 echo "$(cat ${SRC_TAR}.sha512)  ${SRC_TAR}" | shasum -a 512 -c -
+echo "$(cat ${SDIST}.sha512)  ${SDIST}" | shasum -a 512 -c -
 echo "$(cat ${WHEEL_NAME}.sha512)  ${WHEEL_NAME}" | shasum -a 512 -c -
 ```
 
@@ -428,15 +431,39 @@ For local wheel building/testing without signing or the full release process:
 
 ```bash
 uv venv --python 3.11
-uv sync --group release
+uv pip install --group release --no-sources
+source .venv/bin/activate
 
 # Build both sdist and wheel
-uv run flit build --no-use-vcs
+flit build --no-use-vcs
 
 # Or just the wheel
-uv run flit build --no-use-vcs --format wheel
+flit build --no-use-vcs --format wheel
 
 # Install and test locally
 uv pip install dist/apache_hamilton-*.whl
-uv run python -c "import hamilton; print(hamilton.version.VERSION)"
+python -c "import hamilton; print(hamilton.version.VERSION)"
 ```
+
+## Rehearse all five releases locally
+
+From the repository root, run the same signed release checks for core, SDK,
+UI, LSP and Contrib. Install Git, uv, GnuPG and Node.js 24 with npm first.
+Allow network access for the Python and frontend dependencies.
+
+```bash
+uv run --no-project --python 3.11 --with pytest python -m pytest -v tests/test_release_packages.py
+```
+
+For each package, pytest clones the current commit, installs the release
+group and runs the helper with `--sign --tag` using a temporary GPG key. It checks the
+nine files and the local tag, rebuilds from the source archive and compares
+both Python distributions. No tag is pushed and nothing is staged on SVN.
+Commit changes before testing them. Ordinary `pytest tests/` runs omit
+these builds.
+
+A sixth case retries a signed core release with an empty GPG keyring.
+It checks that the failed attempt preserves all nine files and creates no tag.
+
+To rehearse one package, select its pytest case, for example
+`'tests/test_release_packages.py::test_complete_release[ui]'`.

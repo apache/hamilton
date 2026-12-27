@@ -18,7 +18,7 @@
 
 # Create the final (non-RC) release tag(s) for a voted Apache Hamilton release.
 #
-# During the RC build, apache_release_helper.py creates a tag like
+# With --tag, apache_release_helper.py creates a tag like
 #   <package>-v<version>-incubating-RC<rc>
 # pointing at the commit the artifacts were built from. That RC commit often
 # lives only on the release branch. After the vote passes and the release

@@ -46,37 +46,11 @@ PYTHON_VERSION="${PYTHON_VERSION:-3.11}"
 # Derived names
 SRC_TAR="${PACKAGE}-${VERSION}-incubating-src.tar.gz"
 WHEEL_NAME="$(echo "${PACKAGE}" | tr '-' '_')-${VERSION}-py3-none-any.whl"
-EXTRACTED_DIR="$(echo "${PACKAGE}" | tr '-' '_')-${VERSION}"
+SDIST="apache_hamilton-${VERSION}.tar.gz"
+EXTRACTED_DIR="${SRC_TAR%.tar.gz}"
 WORK_DIR="hamilton-rc${RC}-validation"
 RAT_VERSION="0.15"
 RAT_JAR="apache-rat-${RAT_VERSION}.jar"
-
-# Keep in sync with root .rat-excludes
-RAT_EXCLUDES_CONTENT='# Requirements/data files (not source code)
-.*\.txt
-.*\.jsonl
-
-# SPDX short license template (is itself a license reference)
-SHORT_LICENSE\.md
-
-# Data files (not source code)
-.*\.json
-.*\.csv
-.*\.fwf
-.*\.xml
-
-# Git and version control config
-\.gitignore
-\.rat-excludes
-
-# Third-party vendored code with its own license (MIT)
-.*databackend\.py
-
-# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
-original_script\.py
-
-# PKG-INFO (generated metadata)
-PKG-INFO'
 
 # Colors for output
 RED='\033[0;31m'
@@ -175,7 +149,7 @@ fi
 # =============================================================================
 section "Step 3: Verifying GPG Signatures"
 
-for artifact in "$SRC_TAR" "$WHEEL_NAME"; do
+for artifact in "$SRC_TAR" "$SDIST" "$WHEEL_NAME"; do
     if [ -f "$artifact" ] && [ -f "${artifact}.asc" ]; then
         if gpg --verify "${artifact}.asc" "$artifact" 2>&1; then
             pass_check "GPG signature valid: $artifact"
@@ -192,7 +166,7 @@ done
 # =============================================================================
 section "Step 4: Verifying SHA512 Checksums"
 
-for artifact in "$SRC_TAR" "$WHEEL_NAME"; do
+for artifact in "$SRC_TAR" "$SDIST" "$WHEEL_NAME"; do
     if [ -f "$artifact" ] && [ -f "${artifact}.sha512" ]; then
         expected=$(tr -d '[:space:]' < "${artifact}.sha512")
         actual=$(shasum -a 512 "$artifact" | awk '{print $1}')
@@ -236,7 +210,9 @@ done
 echo ""
 echo "Setting up Python $PYTHON_VERSION environment..."
 uv venv --python "$PYTHON_VERSION" --quiet 2>&1
-uv sync --group release 2>&1
+# The core archive omits the sibling projects referenced by tool.uv.sources.
+source .venv/bin/activate
+uv pip install --group release --no-sources 2>&1
 pass_check "Python environment created and release deps installed"
 
 # =============================================================================
@@ -252,18 +228,16 @@ else
     fail_check "Failed to download Apache RAT"
 fi
 
-# Write the updated .rat-excludes
-echo "$RAT_EXCLUDES_CONTENT" > .rat-excludes
-
 # Copy artifacts into dist/ for the verification script
 mkdir -p dist
 cp ../"$SRC_TAR"* dist/
+cp ../"$SDIST"* dist/
 cp ../"$WHEEL_NAME"* dist/
 
 # Run verification script
 echo ""
 echo "Running automated verification script..."
-if uv run python scripts/verify_apache_artifacts.py all --rat-jar "$RAT_JAR" 2>&1; then
+if python scripts/verify_apache_artifacts.py all --rat-jar "$RAT_JAR" 2>&1; then
     pass_check "Automated verification (signatures + checksums + licenses)"
 else
     fail_check "Automated verification failed"
@@ -271,7 +245,7 @@ fi
 
 # Twine check
 echo ""
-if uv run python scripts/verify_apache_artifacts.py twine-check 2>&1; then
+if python scripts/verify_apache_artifacts.py twine-check 2>&1; then
     pass_check "Twine wheel metadata validation"
 else
     fail_check "Twine check failed"
@@ -282,7 +256,7 @@ fi
 # =============================================================================
 section "Step 7: Building from Source"
 
-if uv run flit build --no-use-vcs 2>&1; then
+if flit build --no-use-vcs 2>&1; then
     pass_check "Built sdist and wheel from source"
 else
     fail_check "Build from source failed"
@@ -296,7 +270,7 @@ else
 fi
 
 # Verify version
-INSTALLED_VERSION=$(uv run python -c "import hamilton; print(hamilton.version.VERSION)" 2>&1)
+INSTALLED_VERSION=$(python -I -c "import hamilton; print(hamilton.version.VERSION)" 2>&1)
 echo "Installed version: $INSTALLED_VERSION"
 if echo "$INSTALLED_VERSION" | grep -q "${VERSION%%.*}"; then
     pass_check "Version check: $INSTALLED_VERSION"
@@ -309,13 +283,13 @@ fi
 # =============================================================================
 section "Step 8: Running Unit Tests"
 
-uv sync --group test 2>&1
+uv pip install --group test --no-sources pytest-timeout 2>&1
 
 echo ""
 echo "Running core unit tests..."
 # The plotly static writer test requires a working chromium/kaleido setup and
 # can leave zombie processes that hang the script, so we skip it here.
-if uv run pytest tests/ -q \
+if python -m pytest tests/ -q \
     --deselect tests/plugins/test_plotly_extensions.py::test_plotly_static_writer \
     --timeout=120 2>&1; then
     pass_check "Core unit tests"
@@ -325,7 +299,7 @@ fi
 
 echo ""
 echo "Running plugin tests (skipping ray/spark/vaex - optional deps)..."
-if uv run pytest plugin_tests/ -q \
+if python -m pytest plugin_tests/ -q \
     --ignore=plugin_tests/h_ray \
     --ignore=plugin_tests/h_spark \
     --ignore=plugin_tests/h_vaex \
@@ -342,7 +316,7 @@ section "Step 9: Running Representative Examples"
 
 # Hello World
 echo "--- Hello World ---"
-if uv run python examples/hello_world/my_script.py 2>&1; then
+if python examples/hello_world/my_script.py 2>&1; then
     pass_check "Example: hello_world"
 else
     fail_check "Example: hello_world"
@@ -351,7 +325,7 @@ fi
 # Reusing Functions
 echo ""
 echo "--- Reusing Functions ---"
-if uv run python examples/reusing_functions/main.py 2>&1; then
+if python examples/reusing_functions/main.py 2>&1; then
     pass_check "Example: reusing_functions"
 else
     fail_check "Example: reusing_functions"
@@ -360,7 +334,7 @@ fi
 # Schema
 echo ""
 echo "--- Schema ---"
-if uv run python examples/schema/dataflow.py 2>&1; then
+if python examples/schema/dataflow.py 2>&1; then
     pass_check "Example: schema"
 else
     fail_check "Example: schema"
@@ -371,7 +345,7 @@ echo ""
 echo "--- Data Quality ---"
 ORIG_DIR=$(pwd)
 cd examples/data_quality/simple
-if uv run python run.py 2>&1; then
+if python run.py 2>&1; then
     pass_check "Example: data_quality"
 else
     fail_check "Example: data_quality"
@@ -381,7 +355,7 @@ cd "$ORIG_DIR"
 # Pandas Materialization
 echo ""
 echo "--- Pandas Materialization ---"
-if uv run python examples/pandas/materialization/my_script.py 2>&1; then
+if python examples/pandas/materialization/my_script.py 2>&1; then
     pass_check "Example: pandas/materialization"
 else
     fail_check "Example: pandas/materialization"

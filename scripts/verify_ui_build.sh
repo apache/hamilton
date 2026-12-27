@@ -50,7 +50,7 @@ cd "$REPO_ROOT"
 
 print_step "Step 1: Building UI frontend..."
 echo "Running full build (npm install + npm build with Vite)..."
-hamilton-admin-build-ui
+python -m ui.admin build-ui
 print_success "Frontend built successfully"
 
 print_step "Step 2: Verifying build output..."

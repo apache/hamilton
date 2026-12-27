@@ -16,15 +16,14 @@
 # under the License.
 
 # /// script
+# requires-python = ">=3.11"
 # dependencies = [
-#   "build",
 #   "flit",
 #   "twine",
 # ]
 # ///
 
 import argparse
-import glob
 import hashlib
 import os
 import shutil
@@ -32,14 +31,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import zipfile
+import tomllib
+from pathlib import Path
 
 # --- Configuration ---
 PROJECT_SHORT_NAME = "hamilton"
+SVN_DEV = "https://dist.apache.org/repos/dist/dev/incubator"
 
 # Package configurations: each Hamilton package has its own settings
 PACKAGE_CONFIGS = {
     "hamilton": {
+        "source_paths": ["hamilton", "pyproject.toml", "README.md"],
         "name": "apache-hamilton",
         "working_dir": ".",
         "version_file": "hamilton/version.py",
@@ -47,6 +49,7 @@ PACKAGE_CONFIGS = {
         "version_extractor": lambda match: f"{match.group(1)}.{match.group(2)}.{match.group(3)}",
     },
     "sdk": {
+        "source_paths": ["ui/sdk", "examples/hamilton_ui"],
         "name": "apache-hamilton-sdk",
         "working_dir": "ui/sdk",
         "version_file": "ui/sdk/pyproject.toml",
@@ -54,6 +57,7 @@ PACKAGE_CONFIGS = {
         "version_extractor": lambda match: match.group(1),
     },
     "lsp": {
+        "source_paths": ["dev_tools/language_server"],
         "name": "apache-hamilton-lsp",
         "working_dir": "dev_tools/language_server",
         "version_file": "dev_tools/language_server/pyproject.toml",
@@ -61,6 +65,7 @@ PACKAGE_CONFIGS = {
         "version_extractor": lambda match: match.group(1),
     },
     "contrib": {
+        "source_paths": ["contrib", "examples/contrib", ":(exclude)contrib/docs"],
         "name": "apache-hamilton-contrib",
         "working_dir": "contrib",
         "version_file": "contrib/pyproject.toml",
@@ -68,6 +73,7 @@ PACKAGE_CONFIGS = {
         "version_extractor": lambda match: match.group(1),
     },
     "ui": {
+        "source_paths": ["ui/backend", "ui/frontend", "ui/admin.py"],
         "name": "apache-hamilton-ui",
         "working_dir": "ui/backend",
         "version_file": "ui/backend/pyproject.toml",
@@ -101,92 +107,19 @@ def get_version_from_file(package_config: dict) -> str:
     raise ValueError(f"Could not find version in {file_path}")
 
 
-def check_prerequisites():
-    """Checks for necessary command-line tools and Python modules."""
-    print("Checking for required tools...")
-    required_tools = ["git", "gpg", "svn", "twine"]
+def check_prerequisites(args):
+    required_tools = ["flit", "twine"]
+    if not args.rebuild:
+        required_tools.append("git")
+    if args.sign:
+        required_tools.append("gpg")
+    if args.upload:
+        required_tools.append("svn")
+    if args.package == "ui":
+        required_tools.extend(["node", "npm"])
     for tool in required_tools:
         if shutil.which(tool) is None:
-            print(f"Error: '{tool}' not found. Please install it and ensure it's in your PATH.")
-            sys.exit(1)
-
-    try:
-        import build  # noqa:F401
-
-        print("Python 'build' module found.")
-    except ImportError:
-        print(
-            "Error: The 'build' module is not installed. Please install it with 'pip install build'."
-        )
-        sys.exit(1)
-
-    print("All required tools found.")
-
-
-def update_version(package_config: dict, version, rc_num):
-    """Updates the version number in the specified file."""
-    import re
-
-    version_file = package_config["version_file"]
-    pattern = package_config["version_pattern"]
-
-    print(f"Updating version in {version_file} to {version} RC{rc_num}...")
-    try:
-        with open(version_file, "r") as f:
-            content = f.read()
-
-        # Only the main hamilton package uses the tuple format with RC
-        if package_config["name"] == "apache-hamilton":
-            major, minor, patch = version.split(".")
-            if int(rc_num) >= 0:
-                new_version_tuple = f'VERSION = ({major}, {minor}, {patch}, "RC{rc_num}")'
-            else:
-                new_version_tuple = f"VERSION = ({major}, {minor}, {patch})"
-            new_content = re.sub(pattern, new_version_tuple, content)
-        else:
-            # Other packages use pyproject.toml with simple version string
-            # For now, we don't update these with RC numbers in pyproject.toml
-            print(
-                f"Note: Version updates for {package_config['name']} are manual in pyproject.toml"
-            )
-            return True
-
-        if new_content == content:
-            print("Error: Could not find or replace version string. Check your VERSION_PATTERN.")
-            return False
-
-        with open(version_file, "w") as f:
-            f.write(new_content)
-
-        print("Version updated successfully.")
-        return True
-
-    except FileNotFoundError:
-        print(f"Error: {version_file} not found.")
-        return False
-    except Exception as e:
-        print(f"An error occurred while updating the version: {e}")
-        return False
-
-
-def verify_wheel_with_twine(wheel_path: str) -> bool:
-    """Validates wheel metadata using twine check."""
-    print(f"Validating wheel with twine: {wheel_path}")
-    try:
-        result = subprocess.run(
-            ["twine", "check", wheel_path],
-            capture_output=True,
-            text=True,
-        )
-        print(result.stdout)
-        if result.returncode != 0:
-            print(f"twine check failed:\n{result.stderr}")
-            return False
-        print("Wheel passed twine validation.")
-        return True
-    except Exception as e:
-        print(f"Error running twine check: {e}")
-        return False
+            sys.exit(f"Required command not found on PATH: {tool}")
 
 
 def sign_artifacts(archive_name: str) -> list[str] | None:
@@ -203,8 +136,7 @@ def sign_artifacts(archive_name: str) -> list[str] | None:
     except subprocess.CalledProcessError as e:
         print(f"Error signing tarball: {e}")
         print(
-            "Tip: if you don't have a GPG key configured, re-run with --no-sign (and optionally\n"
-            "--no-upload) to skip signing and SVN upload (useful for local testing).\n"
+            "For an unsigned local build, omit --sign and --upload.\n"
             "To set up a GPG key for real releases:\n"
             "  1. gpg --gen-key\n"
             "  2. gpg --list-secret-keys   # note your KEYID\n"
@@ -230,246 +162,150 @@ def sign_artifacts(archive_name: str) -> list[str] | None:
     return files
 
 
-def _modify_wheel_for_apache_release(original_wheel: str, new_wheel_path: str, package_name: str):
-    """Helper to modify the wheel for apache release.
+def _archive_source(config: dict, version: str, staging: Path) -> Path:
+    """Export the committed package, tests and build inputs under one ASF source prefix."""
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    prefix = f"{config['name']}-{version}-incubating-src"
+    archive = staging / f"{prefix}.tar.gz"
+    package = Path(config["working_dir"])
+    paths = [*config["source_paths"], "scripts", ".rat-excludes"]
+    if package == Path("."):
+        # Keep the core examples and tests in sync with the Flit configuration.
+        project = tomllib.loads(
+            subprocess.check_output(["git", "show", f"{commit}:pyproject.toml"], text=True)
+        )
+        for pattern in project["tool"]["flit"]["sdist"]["include"]:
+            if pattern.endswith("/**") and pattern != "scripts/**":
+                paths.append(pattern.removesuffix("/**"))
 
-    # Flit somehow builds something incorrectly.
-    # 1. change PKG-INFO's first line to be `Metadata-Version: 2.4`
-    # 2. make sure the second line is `Name: {package_name}`
-    # 3. remove the `Import-Name:` line from PKG-INFO.
+    # Each archive needs top-level legal files even for nested packages. Read these
+    # from the same Git object as the source, with the license for the shipped files.
+    extra = []
+    for name in ("LICENSE", "NOTICE", "DISCLAIMER"):
+        source = package / name
+        if (
+            name == "LICENSE"
+            and package == Path(".")
+            and subprocess.check_output(["git", "ls-tree", "--name-only", commit, "LICENSE-python"])
+        ):
+            source = Path("LICENSE-python")
+        target = staging / name
+        target.write_bytes(
+            subprocess.check_output(["git", "show", f"{commit}:{source.as_posix()}"])
+        )
+        extra.append(f"--add-file={target}")
 
-    :param original_wheel: Path to the original wheel.
-    :param new_wheel_path: Path to the new wheel to create.
-    :param package_name: The Apache package name (e.g., 'apache-hamilton')
-    """
-    with tempfile.TemporaryDirectory() as tmpdir:
-        # Unzip the wheel
-        with zipfile.ZipFile(original_wheel, "r") as zip_ref:
-            zip_ref.extractall(tmpdir)
-
-        # Find the .dist-info directory
-        dist_info_dirs = glob.glob(os.path.join(tmpdir, "*.dist-info"))
-        if not dist_info_dirs:
-            raise ValueError(f"Could not find .dist-info directory in {original_wheel}")
-        dist_info_dir = dist_info_dirs[0]
-        pkg_info = os.path.join(dist_info_dir, "PKG-INFO")
-
-        _modify_pkg_info_file(pkg_info, package_name)
-
-        # Create the new wheel
-        with zipfile.ZipFile(new_wheel_path, "w", zipfile.ZIP_DEFLATED) as zip_ref:
-            for root, _, files in os.walk(tmpdir):
-                for file in files:
-                    zip_ref.write(
-                        os.path.join(root, file), os.path.relpath(os.path.join(root, file), tmpdir)
-                    )
-
-
-def _modify_pkg_info_file(pkg_info_path: str, package_name: str):
-    """
-    Flit somehow builds something incorrectly.
-    1. change PKG-INFO's first line to be `Metadata-Version: 2.4`
-    2. make sure the second line is `Name: {package_name}`
-    3. remove the `Import-Name:` line from PKG-INFO if present.
-    """
-    with open(pkg_info_path, "r") as f:
-        lines = f.readlines()
-
-    new_lines = []
-    for i, line in enumerate(lines):
-        if i == 0:
-            new_lines.append("Metadata-Version: 2.4\n")
-        elif i == 1:
-            new_lines.append(f"Name: {package_name}\n")
-        elif line.startswith("Import-Name:"):
-            continue  # Skip this line
-        else:
-            new_lines.append(line)
-
-    with open(pkg_info_path, "w") as f:
-        f.writelines(new_lines)
+    subprocess.run(
+        [
+            "git",
+            "archive",
+            "--format=tar.gz",
+            f"--prefix={prefix}/",
+            f"--output={archive}",
+            *extra,
+            commit,
+            *paths,
+        ],
+        check=True,
+    )
+    return archive
 
 
-def _modify_tarball_for_apache_release(
-    original_tarball: str, new_tarball_path: str, package_name: str
-):
-    """Helper to modify the tarball for apache release.
-
-    # Flit somehow builds something incorrectly.
-    # 1. change PKG-INFO's first line to be `Metadata-Version: 2.4`
-    # 2. make sure the second line is `Name: {package_name}`
-    # 3. remove the `Import-Name:` line from PKG-INFO.
-
-    :param original_tarball: Path to the original tarball.
-    :param new_tarball_path: Path to the new tarball to create.
-    :param package_name: The Apache package name (e.g., 'apache-hamilton')
-    """
-    with tempfile.TemporaryDirectory() as tmpdir:
-        # Extract the tarball
-        with tarfile.open(original_tarball, "r:gz") as tar:
-            tar.extractall(path=tmpdir)
-
-        # Modify the PKG-INFO file
-        # The extracted tarball has a single directory inside.
-        extracted_dir = os.path.join(tmpdir, os.listdir(tmpdir)[0])
-        pkg_info_path = os.path.join(extracted_dir, "PKG-INFO")
-
-        _modify_pkg_info_file(pkg_info_path, package_name)
-
-        # Create the new tarball
-        with tarfile.open(new_tarball_path, "w:gz") as tar:
-            tar.add(extracted_dir, arcname=os.path.basename(extracted_dir))
+def _stage_ui_assets(root: Path, package: Path, frontend: Path) -> None:
+    # A local rebuild can start with assets from an earlier UI build.
+    # Replace them only in the disposable copy, never in the caller's tree.
+    target = package / "hamilton_ui/build"
+    if not target.parent.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"UI destination escapes the staging directory: {target}")
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(frontend / "build", target)
 
 
-def create_release_artifacts(package_config: dict, version, no_sign: bool = False) -> list[str]:
-    """Creates the source tarball, GPG signature, and checksums using flit build."""
-    package_name = package_config["name"]
-    working_dir = package_config["working_dir"]
+def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
+    """Build only inside a disposable source tree, including for voter rebuilds."""
+    package = root / config["working_dir"]
+    name = config["name"].replace("-", "_")
+    dist = package / "dist"
+    sdist = dist / f"{name}-{version}.tar.gz"
+    wheel = dist / f"{name}-{version}-py3-none-any.whl"
+    env = os.environ.copy()
+    env.setdefault("SOURCE_DATE_EPOCH", str(int((package / "pyproject.toml").stat().st_mtime)))
+    flit = ["flit", "build", "--no-use-vcs"]
+    wheel_license = package / "LICENSE-wheel"
+    is_ui = config["name"] == "apache-hamilton-ui"
 
-    print(f"Creating release artifacts for {package_name} with 'flit build'...")
+    if is_ui or wheel_license.exists():
+        subprocess.run([*flit, "--format", "sdist"], cwd=package, env=env, check=True)
+        if is_ui:
+            frontend = root / "ui/frontend"
+            for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
+                subprocess.run(command, cwd=frontend, env=env, check=True)
+            _stage_ui_assets(root, package, frontend)
+        if wheel_license.exists():
+            shutil.copyfile(wheel_license, package / "LICENSE")
+        flit.extend(["--format", "wheel"])
 
-    # Save current directory and change to package working directory
-    original_dir = os.getcwd()
-    if working_dir != ".":
-        os.chdir(working_dir)
+    subprocess.run(flit, cwd=package, env=env, check=True)
+    for path in (sdist, wheel):
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing build output: {path}")
+    subprocess.run(["twine", "check", sdist, wheel], check=True)
+    return [sdist, wheel]
 
-    try:
-        # Clean the dist directory before building.
-        if os.path.exists("dist"):
-            shutil.rmtree("dist")
 
-        # For the UI package, build sdist first (without frontend assets),
-        # then build frontend, then build wheel (with frontend assets).
-        # This keeps compiled JS/CSS out of the source tarball (avoiding
-        # third-party license obligations) while including them in the wheel.
-        if package_name == "apache-hamilton-ui":
-            # Step 1: Build sdist without frontend assets
-            try:
-                subprocess.run(
-                    ["flit", "build", "--no-use-vcs", "--format", "sdist"],
-                    check=True,
-                )
-                print("Source distribution created successfully (without frontend).")
-            except subprocess.CalledProcessError as e:
-                print(f"Error creating source distribution: {e}")
-                return None
-
-            # Step 2: Build frontend and copy to hamilton_ui/build/
-            print("Building UI frontend (npm install + npm run build)...")
-            frontend_dir = os.path.join(original_dir, "ui", "frontend")
-            build_target = os.path.join("hamilton_ui", "build")
-            try:
-                subprocess.run(
-                    ["npm", "install", "--prefix", frontend_dir],
-                    check=True,
-                )
-                subprocess.run(
-                    ["npm", "run", "build", "--prefix", frontend_dir],
-                    check=True,
-                )
-                # Generate third-party license attributions for the bundled
-                # frontend dependencies (required since the wheel ships
-                # compiled JS/CSS). Writes build/THIRD-PARTY-LICENSES.txt.
-                subprocess.run(
-                    ["npm", "run", "licenses", "--prefix", frontend_dir],
-                    check=True,
-                )
-                # Copy built assets to hamilton_ui/build/
-                if os.path.exists(build_target):
-                    shutil.rmtree(build_target)
-                # Vite outputs to frontend/dist/, CRA outputs to frontend/build/
-                frontend_build = os.path.join(frontend_dir, "dist")
-                if not os.path.exists(frontend_build):
-                    frontend_build = os.path.join(frontend_dir, "build")
-                shutil.copytree(frontend_build, build_target)
-                print(f"Frontend built and copied to {build_target}")
-            except (subprocess.CalledProcessError, FileNotFoundError) as e:
-                print(f"Error building frontend: {e}")
-                print("Ensure Node.js and npm are installed.")
-                return None
-
-            # Step 3: Build wheel (includes frontend assets via package data)
-            try:
-                subprocess.run(
-                    ["flit", "build", "--no-use-vcs", "--format", "wheel"],
-                    check=True,
-                )
-                print("Wheel created successfully (with frontend assets).")
-            except subprocess.CalledProcessError as e:
-                print(f"Error creating wheel: {e}")
-                return None
-        else:
-            # Non-UI packages: build both sdist and wheel in one step
-            try:
-                subprocess.run(
-                    ["flit", "build", "--no-use-vcs"],
-                    check=True,
-                )
-                print("Source distribution created successfully.")
-            except subprocess.CalledProcessError as e:
-                print(f"Error creating source distribution: {e}")
-                return None
-
-        # Find the created tarball in the dist directory.
-        # Convert package name with underscores for file naming
-        package_file_name = package_name.replace("-", "_")
-        expected_tar_ball = f"dist/{package_file_name}-{version.lower()}.tar.gz"
-        tarball_path = glob.glob(expected_tar_ball)
-
-        if len(tarball_path) != 1:
-            print(
-                f"Error: Expected exactly 1 tarball matching {expected_tar_ball}, "
-                f"found {len(tarball_path)}."
+def create_release_artifacts(
+    package_config: dict, version: str, sign: bool = False, rebuild: bool = False
+) -> list[str]:
+    """Produce the voted source and the two Python distributions retained alongside it."""
+    output = Path(package_config["working_dir"]).resolve() / "dist"
+    with tempfile.TemporaryDirectory() as tmp:
+        staging = Path(tmp)
+        artifacts = []
+        if rebuild:
+            # An extracted source release has no Git metadata. Keep it pristine.
+            root = staging / "source"
+            shutil.copytree(
+                Path.cwd(),
+                root,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(
+                    ".git", ".venv", "dist", "__pycache__", "node_modules"
+                ),
             )
-            if os.path.exists("dist"):
-                print("Contents of 'dist' directory:")
-                for item in os.listdir("dist"):
-                    print(f"- {item}")
-            raise ValueError(f"Could not find the generated source tarball: {expected_tar_ball}")
-        tarball_file = tarball_path[0]
-
-        # Copy the tarball to be {package-name}-{version}-incubating-src.tar.gz
-        # Use -src suffix to distinguish source distribution from wheel (convenience package)
-        new_tar_ball = f"dist/{package_name}-{version.lower()}-incubating-src.tar.gz"
-        _modify_tarball_for_apache_release(tarball_file, new_tar_ball, package_name)
-        # Remove original flit tarball (only keep the incubating copy)
-        os.remove(tarball_file)
-        archive_name = new_tar_ball
-        print(f"Found source tarball: {archive_name}")
-        if no_sign:
-            print("Skipping GPG signing (--no-sign).")
-            new_tar_ball_signed = []
         else:
-            new_tar_ball_signed = sign_artifacts(archive_name)
-            if new_tar_ball_signed is None:
-                raise ValueError("Could not sign the main release artifacts.")
+            source = _archive_source(package_config, version, staging)
+            artifacts.append(source)
+            with tarfile.open(source) as archive:
+                archive.extractall(staging, filter="data")
+            root = staging / source.name.removesuffix(".tar.gz")
+        artifacts.extend(_build_distributions(root, package_config, version))
 
-        # Wheel keeps its original PEP 427 filename (no -incubating suffix)
-        expected_wheel = f"dist/{package_file_name}-{version.lower()}-py3-none-any.whl"
-        wheel_path = glob.glob(expected_wheel)
-        if len(wheel_path) != 1:
-            raise ValueError(
-                f"Expected exactly 1 wheel matching {expected_wheel}, found {len(wheel_path)}."
-            )
-        wheel_file = wheel_path[0]
+        if sign and not rebuild:
+            for path in artifacts.copy():
+                sidecars = sign_artifacts(str(path))
+                if sidecars is None:
+                    raise ValueError(f"Could not sign {path.name}")
+                artifacts.extend(map(Path, sidecars))
 
-        # Verify wheel with twine before signing
-        if not verify_wheel_with_twine(wheel_file):
-            raise ValueError("Wheel failed twine validation.")
-
-        if no_sign:
-            wheel_signed_files = []
-        else:
-            wheel_signed_files = sign_artifacts(wheel_file)
-
-        files_to_upload = [new_tar_ball, *new_tar_ball_signed, wheel_file, *wheel_signed_files]
-        # Return absolute paths: the caller (svn_upload) runs from the repo root,
-        # but these paths are relative to the package working_dir we chdir'd into.
-        return [os.path.abspath(f) for f in files_to_upload]
-
-    finally:
-        # Always return to original directory
-        os.chdir(original_dir)
+        # Wait until the build and any signing have succeeded. A rerun may change
+        # versions or switch from signed to unsigned, leaving misleading sidecars.
+        if output.is_symlink():
+            raise ValueError(f"Refusing to clean a symlinked output directory: {output}")
+        output.mkdir(exist_ok=True)
+        name = package_config["name"]
+        for prefix in (name, name.replace("-", "_")):
+            for previous in output.glob(f"{prefix}-[0-9]*"):
+                artifact = previous.name.removesuffix(".asc").removesuffix(".sha512")
+                if artifact.endswith((".tar.gz", ".whl")) and (
+                    previous.is_file() or previous.is_symlink()
+                ):
+                    previous.unlink()
+        for path in artifacts:
+            shutil.copyfile(path, output / path.name)
+        return [str(output / path.name) for path in artifacts]
 
 
 def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], apache_id):
@@ -479,7 +315,7 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
     """
     print("Uploading artifacts to ASF SVN...")
     # Include package name in SVN path for multi-package support
-    svn_path = f"https://dist.apache.org/repos/dist/dev/incubator/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
+    svn_path = f"{SVN_DEV}/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
 
     try:
         # Create a new directory for the release candidate.
@@ -538,7 +374,7 @@ def generate_email_template(package_name: str, version, rc_num, svn_url):
     """Generates the content for the [VOTE] email."""
     print("Generating email template...")
     version_with_incubating = f"{version}-incubating"
-    tag = f"{package_name}-v{version}"
+    tag = f"{package_name}-v{version_with_incubating}-RC{rc_num}"
 
     email_content = f"""[VOTE] Release Apache {PROJECT_SHORT_NAME} - {package_name} {version_with_incubating} (release candidate {rc_num})
 
@@ -578,7 +414,7 @@ Please vote:
 [ ] -1 Do not release this package because... (Please provide a reason)
 
 Checklist for reference:
-[ ] Incubating in name.
+[ ] Official source archive has incubating in its name.
 [ ] Download links are valid.
 [ ] Checksums and signatures.
 [ ] LICENSE/NOTICE/DISCLAIMER files exist
@@ -596,163 +432,80 @@ On behalf of the Apache {PROJECT_SHORT_NAME} PPMC,
     print("=" * 80)
 
 
-def main():
-    """
-    ### How to Use the Updated Script
-
-    1.  **Install the `flit` module**:
-        ```bash
-        pip install flit
-        ```
-    2.  **Configure the Script**: The script now supports multiple Hamilton packages.
-        Available packages: hamilton, sdk, lsp, contrib, ui
-    3.  **Prerequisites**:
-        * You must have `git`, `gpg`, `svn`, and the `flit` Python module installed.
-        * Your GPG key and SVN access must be configured for your Apache ID.
-    4.  **Run the Script**:
-        Open your terminal, navigate to the root of your project directory, and run the script
-        with the desired package, version, release candidate number, and Apache ID.
-
-    Note: if you have multiple gpg keys, specify the default in ~/.gnupg/gpg.conf add a line with `default-key <KEYID>`.
-
-    Use --no-sign (-ns) to skip GPG signing (e.g., when a key is not available locally).
-    This implicitly sets --no-upload, since unsigned artifacts must never be published.
-    Use --no-upload (-nu) alone to build and sign without publishing (e.g., to rehearse signing).
-
-    Examples:
-        python apache_release_helper.py --package hamilton 1.89.0 0 your_apache_id
-        python apache_release_helper.py --package sdk 0.8.0 0 your_apache_id
-        python apache_release_helper.py --package lsp 0.1.0 0 your_apache_id
-        python apache_release_helper.py --package contrib 0.0.8 0 your_apache_id
-        python apache_release_helper.py --package ui 0.0.17 0 your_apache_id
-        python apache_release_helper.py -ns --package ui 0.0.18 0
-    """
+def main(argv=None):
+    """Build locally unless the release manager explicitly requests more steps."""
     parser = argparse.ArgumentParser(
-        description="Automates parts of the Apache release process for Hamilton packages."
+        description="Build unsigned Hamilton artifacts locally by default. Git tags are never pushed.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--package", required=True, choices=PACKAGE_CONFIGS)
+    parser.add_argument("version", help="Package version, e.g. 1.90.0")
+    parser.add_argument("rc_num", help="Candidate number, e.g. 0 for RC0")
+    parser.add_argument("apache_id", nargs="?", help="Apache user ID for --upload")
+    parser.add_argument(
+        "--sign", action="store_true", help="Sign locally and write SHA512 checksums"
     )
     parser.add_argument(
-        "--package",
-        required=True,
-        choices=list(PACKAGE_CONFIGS.keys()),
-        help="Which Hamilton package to release (hamilton, sdk, lsp, contrib, ui)",
-    )
-    parser.add_argument("version", help="The new release version (e.g., '1.0.0').")
-    parser.add_argument("rc_num", help="The release candidate number (e.g., '0' for RC0).")
-    parser.add_argument(
-        "apache_id",
-        nargs="?",
-        default=None,
-        help="Your Apache user ID. Required unless --no-upload is set.",
+        "--tag", action="store_true", help="Create the local RC tag after a successful build"
     )
     parser.add_argument(
-        "-ns",
-        "--no-sign",
+        "--upload",
         action="store_true",
-        help="Skip GPG signing. Unsigned artifacts cannot be used for an official release vote.",
+        help="Stage the signed files on Apache SVN. Requires --sign, an Apache ID and a matching local RC tag or --tag.",
     )
     parser.add_argument(
-        "-nu",
-        "--no-upload",
+        "--rebuild",
         action="store_true",
-        help="Skip git tagging and SVN upload. Useful for validating the build locally.",
+        help="Rebuild only the Python packages from extracted ASF source",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.rebuild and (args.sign or args.tag or args.upload):
+        parser.error("--rebuild cannot be combined with --sign, --tag or --upload")
+    if args.upload and not (args.sign and args.apache_id):
+        parser.error("--upload requires --sign and an Apache user ID")
+    if not args.rc_num.isdecimal():
+        parser.error("RC number must be a non-negative integer")
 
-    if args.no_sign:
-        args.no_upload = True  # never upload unsigned artifacts
+    config = PACKAGE_CONFIGS[args.package]
+    name = config["name"]
+    check_prerequisites(args)
+    current = get_version_from_file(config)
+    if current != args.version:
+        sys.exit(f"Expected version {current} from {config['version_file']}, got {args.version}")
 
-    package_key = args.package
-    version = args.version
-    rc_num = args.rc_num
-    apache_id = args.apache_id
+    if (args.sign or args.tag) and subprocess.check_output(["git", "status", "--porcelain"]):
+        sys.exit("Commit or stash changes before signing or tagging a release from HEAD.")
 
-    if not args.no_upload and not apache_id:
-        parser.error("apache_id is required unless --no-upload (or --no-sign) is set.")
+    tag = f"{name}-v{args.version}-incubating-RC{args.rc_num}"
+    if args.tag or args.upload:
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        exists = bool(subprocess.check_output(["git", "tag", "--list", tag]))
+        if exists:
+            target = subprocess.check_output(
+                ["git", "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
+            ).strip()
+            if target != head:
+                sys.exit(f"{tag} does not point to HEAD. Choose a new RC number.")
+        elif not args.tag:
+            sys.exit(f"Missing local tag {tag}. Use --tag to create it.")
 
-    # Get package configuration
-    package_config = PACKAGE_CONFIGS[package_key]
-    package_name = package_config["name"]
+    artifacts = create_release_artifacts(config, args.version, sign=args.sign, rebuild=args.rebuild)
+    if not artifacts:
+        sys.exit("No artifacts produced.")
+    print("Built locally:", *artifacts, sep="\n  ")
+    if args.tag or args.upload:
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != head:
+            sys.exit("HEAD changed during the build. Run the build again.")
+        if not exists and args.tag:
+            subprocess.run(["git", "tag", tag, head], check=True)
+            print(f"Created local tag {tag}")
 
-    print(f"\n{'=' * 80}")
-    print(f"  Apache Hamilton Release Helper - {package_name}")
-    print(f"{'=' * 80}\n")
-
-    check_prerequisites()
-
-    # Validate version matches what's in the version file
-    current_version = get_version_from_file(package_config)
-    print(f"Current version in {package_config['version_file']}: {current_version}")
-    if current_version != version:
-        print("Update the version in the version file to match the expected version.")
-        sys.exit(1)
-
-    # Create git tag (from repo root)
-    tag_name = f"{package_name}-v{version}-incubating-RC{rc_num}"
-    if args.no_upload:
-        print(f"\n[--no-upload] Skipping git tag creation: {tag_name}")
-    else:
-        print(f"\nChecking for git tag '{tag_name}'...")
-        try:
-            # Check if the tag already exists
-            existing_tag = subprocess.check_output(["git", "tag", "-l", tag_name]).decode().strip()
-            if existing_tag == tag_name:
-                print(f"Git tag '{tag_name}' already exists.")
-                response = input(
-                    "Do you want to continue without creating a new tag? (y/n): "
-                ).lower()
-                if response != "y":
-                    print("Aborting.")
-                    sys.exit(1)
-            else:
-                # Tag does not exist, create it
-                print(f"Creating git tag '{tag_name}'...")
-                subprocess.run(["git", "tag", tag_name], check=True)
-                print(f"Git tag {tag_name} created.")
-        except subprocess.CalledProcessError as e:
-            print(f"Error checking or creating Git tag: {e}")
-            sys.exit(1)
-
-    # Create artifacts
-    print(f"\n{'=' * 80}")
-    print("  Building Release Artifacts")
-    print(f"{'=' * 80}\n")
-    files_to_upload = create_release_artifacts(package_config, version, no_sign=args.no_sign)
-    if not files_to_upload:
-        sys.exit(1)
-
-    if args.no_upload:
-        print(f"\n{'=' * 80}")
-        print("  [--no-upload] Skipping SVN upload")
-        print(f"{'=' * 80}\n")
-        print("Artifacts built successfully:")
-        for f in files_to_upload:
-            print(f"  {f}")
-        if args.no_sign:
-            print("\nNote: artifacts are unsigned and cannot be used for an official release vote.")
-    else:
-        # Upload artifacts
-        print(f"\n{'=' * 80}")
-        print("  Uploading to Apache SVN")
-        print(f"{'=' * 80}\n")
-        # NOTE: You MUST have your SVN client configured to use your Apache ID and have permissions.
-        svn_url = svn_upload(package_name, version, rc_num, files_to_upload, apache_id)
-        if not svn_url:
-            sys.exit(1)
-
-        # Generate email
-        print(f"\n{'=' * 80}")
-        print("  Vote Email Template")
-        print(f"{'=' * 80}\n")
-        generate_email_template(package_name, version, rc_num, svn_url)
-
-        print("\n" + "=" * 80)
-        print("  Process Complete!")
-        print("=" * 80)
-        print("\nNext steps:")
-        print(f"1. Push the git tag: git push origin {tag_name}")
-        print("2. Copy the email template above and send to dev@hamilton.apache.org")
-        print("3. Wait for votes (minimum 72 hours)")
-        print("\n")
+    if args.upload:
+        url = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
+        if not url:
+            sys.exit("SVN upload failed.")
+        generate_email_template(name, args.version, args.rc_num, url)
+        print(f"Push the RC tag manually before calling the vote: git push origin refs/tags/{tag}")
 
 
 if __name__ == "__main__":
