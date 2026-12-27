@@ -19,6 +19,7 @@
 
 import hashlib
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -165,6 +166,61 @@ def rat_jar(tmp_path_factory):
         f"https://repo.maven.apache.org/maven2/org/apache/rat/apache-rat/0.18/{jar.name}",
     )
     return jar
+
+
+def test_licenses_rejects_invalid_lsp_sources(checkout, rat_jar, tmp_path):
+    project = Path(PROJECTS["lsp"])
+    version = tomllib.loads((project / "pyproject.toml").read_text())["project"]["version"]
+    run("python", HELPER, "--package", "lsp", version, "0")
+    dist = project / "dist"
+    source = f"apache-hamilton-lsp-{version}-incubating-src.tar.gz"
+    sdist = f"apache_hamilton_lsp-{version}.tar.gz"
+
+    # Change only one member of one archive per invocation of the voter CLI.
+    for index, (archive, member) in enumerate(
+        [
+            (source, "scripts/new_check.sh"),
+            (sdist, "scripts/new_check.sh"),
+            (source, f"{project}/LICENSE-wheel"),
+            (source, f"{project}/tests/ls_setup.py"),
+            (sdist, "tests/ls_setup.py"),
+        ]
+    ):
+        case = tmp_path / str(index)
+        artifacts = shutil.copytree(dist, case / "dist")
+        with tarfile.open(artifacts / archive) as tar:
+            tar.extractall(case, filter="data")
+        root = case / archive.removesuffix(".tar.gz")
+        target = root / member
+        if target.suffix == ".sh":
+            target.parent.mkdir(exist_ok=True)
+            target.write_text("#!/bin/sh\necho hello\n")
+        elif target.name == "LICENSE-wheel":
+            shutil.copyfile(target.with_name("LICENSE"), target)
+        else:
+            target.unlink()
+        with tarfile.open(artifacts / archive, "w:gz") as tar:
+            tar.add(root, arcname=root.name)
+
+        result = subprocess.run(
+            [
+                "python",
+                "scripts/verify_apache_artifacts.py",
+                "licenses",
+                "--artifacts-dir",
+                artifacts,
+                "--rat-jar",
+                rat_jar,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output
+        if target.suffix == ".sh":
+            assert f"Missing header: {member}" in output, output
+        else:
+            assert archive in output and member in output, output
 
 
 def test_failed_signing_preserves_previous_release(checkout, signing_key):

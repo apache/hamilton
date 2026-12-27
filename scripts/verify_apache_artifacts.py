@@ -335,7 +335,9 @@ def _scan_source(source: Path, jar: Path, report: Path, report_only: bool) -> bo
     return _check_rat_report(source, report, report_only)
 
 
-def _check_legal_files(package: Path, read_file, *, wheel: bool = False) -> None:
+def _check_legal_files(
+    package: Path, read_file, *, wheel: bool = False, archive: str = "", prefix: Path = Path(".")
+) -> None:
     """Compare the three standard legal files against their release inputs."""
     for name in ("LICENSE", "NOTICE", "DISCLAIMER"):
         reference = package / name
@@ -344,8 +346,9 @@ def _check_legal_files(package: Path, read_file, *, wheel: bool = False) -> None
                 reference = package / "LICENSE-wheel"
             elif (package / "LICENSE-python").is_file():
                 reference = package / "LICENSE-python"
-        if read_file(name) != reference.read_bytes():
-            raise ValueError(f"{name} does not match {reference}")
+        member = (prefix / name).as_posix()
+        if read_file(member) != reference.read_bytes():
+            raise ValueError(f"{archive}: {member} does not match {reference}")
 
 
 def _verify_wheel_licenses(wheel: Path, package: Path, prefix: str) -> None:
@@ -358,7 +361,7 @@ def _verify_wheel_licenses(wheel: Path, package: Path, prefix: str) -> None:
                 raise ValueError(f"{wheel.name}: expected exactly one {member}")
             return archive.read(member)
 
-        _check_legal_files(package, read_file, wheel=True)
+        _check_legal_files(package, read_file, wheel=True, archive=wheel.name)
 
 
 def verify_licenses(artifacts_dir: str, rat_jar_path: str, report_only: bool = False) -> bool:
@@ -398,22 +401,30 @@ def verify_licenses(artifacts_dir: str, rat_jar_path: str, report_only: bool = F
                 raise ValueError(f"Expected one top-level directory in {path.name}")
             tree = entries[0]
 
-            def read_file(name: str, tree=tree, path=path) -> bytes:
-                if (tree / name).is_symlink() or not (tree / name).is_file():
-                    raise ValueError(f"Missing regular {name} in {path.name}")
-                return (tree / name).read_bytes()
+            def read_file(member: str | Path, tree=tree, path=path) -> bytes:
+                if (tree / member).is_symlink() or not (tree / member).is_file():
+                    raise ValueError(f"{path.name}: missing regular file {member}")
+                return (tree / member).read_bytes()
 
-            _check_legal_files(package, read_file)
-            if path == sdist and (package / "LICENSE-wheel").is_file():
-                if read_file("LICENSE-wheel") != (package / "LICENSE-wheel").read_bytes():
-                    raise ValueError(f"Incorrect LICENSE-wheel in {path.name}")
-                project = tomllib.loads(read_file("pyproject.toml").decode())["project"]
+            _check_legal_files(package, read_file, archive=path.name)
+            # Apache archives also carry the legal inputs used by the nested build.
+            project_dir = package.relative_to(ROOT) if path == source else Path(".")
+            if project_dir != Path("."):
+                _check_legal_files(package, read_file, archive=path.name, prefix=project_dir)
+            if name == "apache-hamilton-lsp":
+                read_file(project_dir / "tests/ls_setup.py")
+            if (package / "LICENSE-wheel").is_file():
+                member = project_dir / "LICENSE-wheel"
+                if read_file(member) != (package / "LICENSE-wheel").read_bytes():
+                    raise ValueError(f"{path.name}: incorrect {member}")
+                config = project_dir / "pyproject.toml"
+                project = tomllib.loads(read_file(config).decode())["project"]
                 if set(project.get("license-files", [])) != {
                     "LICENSE-wheel",
                     "NOTICE",
                     "DISCLAIMER",
                 }:
-                    raise ValueError(f"Incorrect wheel license-files in {path.name}")
+                    raise ValueError(f"{path.name}: incorrect wheel license-files in {config}")
             report = directory / f"rat-report-{path.name.removesuffix('.tar.gz')}.xml"
             if not _scan_source(tree, jar, report, report_only):
                 valid = False
