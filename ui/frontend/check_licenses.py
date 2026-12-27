@@ -15,18 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Inventory the Vite output, then generate or verify its third-party attributions."""
+"""Generate frontend attributions or verify them in a packaged wheel."""
 
 import argparse
-import difflib
-import hashlib
 import json
 import re
 from pathlib import Path
 from zipfile import ZipFile
 
 UI = Path(__file__).resolve().parent
-INVENTORY = UI / "bundle-licenses.json"
 ATTRIBUTIONS = "THIRD-PARTY-LICENSES.txt"
 WHEEL_PREFIX = "hamilton_ui/build/"
 
@@ -42,12 +39,11 @@ def package_path(source: str) -> tuple[str, str]:
     return "/".join(parts[:end]), "/".join(parts[end:])
 
 
-def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str], dict[str, str]]:
-    """Collect every mapped JS module, imported stylesheet and static asset."""
+def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str]]:
+    """Identify bundled packages and icon families from JavaScript and CSS inputs."""
     if "css-inputs.json" not in files or not any(name.endswith(".css") for name in files):
         raise ValueError("Missing compiled CSS or CSS inputs. Run npm run build first.")
     sources = set(json.loads(files["css-inputs.json"]))
-    assets = {}
     if not any(name.endswith(".js.map") for name in files):
         raise ValueError("No JavaScript source maps. Run npm run build first.")
     for name, data in files.items():
@@ -67,10 +63,6 @@ def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str], dict[str
                 sources.add("node_modules/rolldown")
             elif name + ".map" not in files:
                 raise ValueError(f"Missing source map for {name}")
-        elif name not in (ATTRIBUTIONS, "index.html", "css-inputs.json") and not name.endswith(
-            ".css"
-        ):
-            assets[name] = hashlib.sha256(data).hexdigest()
 
     packages = set()
     icons = set()
@@ -80,7 +72,7 @@ def bundle_inputs(files: dict[str, bytes]) -> tuple[set[str], set[str], dict[str
             packages.add(path)
             if path.endswith("/react-icons") and not relative.startswith("lib/"):
                 icons.add(relative.split("/")[0])
-    return packages, icons, assets
+    return packages, icons
 
 
 def package_license(directory: Path) -> tuple[str, str, str]:
@@ -116,15 +108,12 @@ def package_license(directory: Path) -> tuple[str, str, str]:
     return key, license_id, "\n\n".join(texts)
 
 
-def render(files: dict[str, bytes]) -> tuple[str, bytes]:
-    packages, icons, assets = bundle_inputs(files)
+def render(files: dict[str, bytes]) -> bytes:
+    packages, icons = bundle_inputs(files)
     sections = ["Third-party components in the Apache Hamilton UI bundle"]
-    inventory = {}
     for path in sorted(packages):
         key, license_id, body = package_license(UI / path)
-        inventory[key] = license_id
         sections.append(f"{key} ({license_id})\n{body}")
-    icon_licenses = {}
     if icons:
         # Parse the installed data as JSON without executing package code.
         text = (UI / "node_modules/react-icons/lib/iconsManifest.js").read_text()
@@ -141,8 +130,8 @@ def render(files: dict[str, bytes]) -> tuple[str, bytes]:
                 "CC BY 4.0",
             } or not entry.get("licenseUrl"):
                 raise ValueError(f"Review attribution for react-icons/{family}")
-            icon_licenses[family] = f"{entry['name']} ({entry['license']})"
-            credit = f"{icon_licenses[family]}\n{entry['projectUrl']}\n{entry['licenseUrl']}"
+            label = f"{entry['name']} ({entry['license']})"
+            credit = f"{label}\n{entry['projectUrl']}\n{entry['licenseUrl']}"
             if entry["license"] == "MIT":
                 notice = UI / "icon-licenses" / f"{family}.txt"
                 text = notice.read_text().strip() if notice.is_file() else ""
@@ -157,39 +146,14 @@ def render(files: dict[str, bytes]) -> tuple[str, bytes]:
                     f"\nIcons by {creator}, converted from SVG to React components by React Icons."
                 )
             sections.append(credit)
-    report = ("\n\n".join(sections) + "\n").encode()
-    data = {
-        "packages": inventory,
-        "iconFamilies": icon_licenses,
-        "assets": assets,
-        "attributionSha256": hashlib.sha256(report).hexdigest(),
-    }
-    return json.dumps(data, indent=2, sort_keys=True) + "\n", report
-
-
-def verify(files: dict[str, bytes], inventory: str, report: bytes) -> None:
-    expected = INVENTORY.read_text()
-    if expected != inventory:
-        diff = difflib.unified_diff(
-            expected.splitlines(keepends=True),
-            inventory.splitlines(keepends=True),
-            fromfile=INVENTORY.name,
-            tofile="built bundle",
-            n=1,
-        )
-        raise ValueError(
-            "Bundle inventory changed. Review before running npm run licenses -- --update.\n"
-            + "".join(diff)
-        )
-    if files.get(ATTRIBUTIONS) != report:
-        raise ValueError(f"Missing or stale {ATTRIBUTIONS}")
+    return ("\n\n".join(sections) + "\n").encode()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--wheel", type=Path, help="Verify the shipped UI using its own source maps")
-    mode.add_argument("--update", action="store_true", help="Regenerate the inventory for review")
+    parser.add_argument(
+        "--wheel", type=Path, help="Verify the shipped UI using its own source maps"
+    )
     args = parser.parse_args()
     build = UI / "build"
     if args.wheel:
@@ -199,19 +163,15 @@ def main() -> None:
                 for name in wheel.namelist()
                 if name.startswith(WHEEL_PREFIX) and not name.endswith("/")
             }
+        if files.get(ATTRIBUTIONS) != render(files):
+            raise ValueError(f"Missing or stale {ATTRIBUTIONS} in {args.wheel}")
+        print(f"Verified {ATTRIBUTIONS} in {args.wheel}")
     else:
         files = {
             p.relative_to(build).as_posix(): p.read_bytes() for p in build.rglob("*") if p.is_file()
         }
-    inventory, report = render(files)
-    if args.update:
-        INVENTORY.write_text(inventory)
-    if not args.wheel:
-        files[ATTRIBUTIONS] = report
-    verify(files, inventory, report)
-    if not args.wheel:
-        (build / ATTRIBUTIONS).write_bytes(report)
-    print("Verified frontend third-party license inventory.")
+        (build / ATTRIBUTIONS).write_bytes(render(files))
+        print(f"Generated {build / ATTRIBUTIONS}")
 
 
 if __name__ == "__main__":

@@ -33,15 +33,13 @@ def files():
         "assets/b.js": b"chunk",
         "assets/b.js.map": b'{"sources":["../../node_modules/a/node_modules/@b/c/d.js"]}',
         "assets/rolldown-runtime-abc.js": b"runtime",
-        "assets/font.woff": b"font",
     }
 
 
-def test_every_chunk_and_static_asset(files):
-    packages, _, assets = checker.bundle_inputs(files)
+def test_every_chunk(files):
+    packages, _ = checker.bundle_inputs(files)
     for path in ("react", "a/node_modules/@b/c", "rolldown", "reactflow"):
         assert "node_modules/" + path in packages
-    assert "assets/font.woff" in assets
 
 
 def test_missing_map(files):
@@ -70,23 +68,10 @@ def test_license_decision_and_text_required(tmp_path):
     assert "Upstream attribution" in checker.package_license(tmp_path)[2]
 
 
-def test_reviewed_inventory_and_packaged_text_must_match(files, tmp_path, monkeypatch):
-    inventory = tmp_path / "inventory"
-    inventory.write_text("known")
-    monkeypatch.setattr(checker, "INVENTORY", inventory)
-    with pytest.raises(ValueError, match="inventory changed") as exc:
-        checker.verify(files, "changed", b"report")
-    assert "-known" in str(exc.value) and "+changed" in str(exc.value)
-    with pytest.raises(ValueError, match="Missing or stale"):
-        checker.verify(files, "known", b"report")
-    files[checker.ATTRIBUTIONS] = b"report"
-    checker.verify(files, "known", b"report")
-
-
 def test_generated_inputs(files):
     files["assets/a.js"] = b'new Event("vite:preloadError")'
     files["css-inputs.json"] = b'["node_modules/@tailwindcss/forms"]'
-    packages, _, _ = checker.bundle_inputs(files)
+    packages, _ = checker.bundle_inputs(files)
     assert "node_modules/vite" in packages
     assert "node_modules/@tailwindcss/forms" in packages
     assert "node_modules/@tailwindcss/typography" not in packages
@@ -95,7 +80,6 @@ def test_generated_inputs(files):
 @pytest.fixture
 def icon_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(checker, "UI", tmp_path)
-    monkeypatch.setattr(checker, "INVENTORY", tmp_path / "bundle-licenses.json")
     icons = tmp_path / "node_modules/react-icons"
     (icons / "lib").mkdir(parents=True)
     (icons / "package.json").write_text('{"name":"react-icons","version":"1","license":"MIT"}')
@@ -113,20 +97,19 @@ def icon_bundle(tmp_path, monkeypatch):
     (build / "styles.css").write_text("styles")
     (build / "app.js").write_text("chunk")
     (build / "app.js.map").write_text('{"sources":["node_modules/react-icons/ai/index.mjs"]}')
-    monkeypatch.setattr(sys, "argv", ["check_licenses.py", "--update"])
+    monkeypatch.setattr(sys, "argv", ["check_licenses.py"])
     return manifest, entry
 
 
 @pytest.mark.parametrize("change", [{"license": "CC BY 3.0"}, {"licenseUrl": ""}])
-def test_update_rejects_unreviewed_icons(icon_bundle, change):
+def test_generation_rejects_unreviewed_icons(icon_bundle, change):
     manifest, entry = icon_bundle
     manifest.write_text("exports.IconsManifest = " + json.dumps([entry | change]))
     with pytest.raises(ValueError, match="Review attribution for react-icons/ai"):
         checker.main()
-    assert not checker.INVENTORY.exists()
 
 
-def test_update_requires_icon_notice(icon_bundle):
+def test_generation_requires_icon_notice(icon_bundle):
     (checker.UI / "icon-licenses/ai.txt").unlink()
     with pytest.raises(ValueError, match="Missing MIT notice"):
         checker.main()
@@ -147,6 +130,10 @@ def test_wheel_credits_and_sources(icon_bundle, monkeypatch):
 
     pack()
     checker.main()
+    report.unlink()
+    pack()
+    with pytest.raises(ValueError, match="Missing or stale"):
+        checker.main()
     report.write_text("stale")
     pack()
     with pytest.raises(ValueError, match="Missing or stale"):
@@ -165,7 +152,7 @@ def test_vite_preload_credit_excludes_build_dependencies(tmp_path, monkeypatch):
     (vite / "LICENSE.md").write_text(
         "Vite core notice\n# Licenses of bundled dependencies\nBuild-only notice"
     )
-    inventory, report = checker.render(
+    report = checker.render(
         {
             "css-inputs.json": b"[]",
             "app.css": b"styles",
@@ -173,6 +160,6 @@ def test_vite_preload_credit_excludes_build_dependencies(tmp_path, monkeypatch):
             "app.js.map": b'{"sources":[]}',
         }
     )
-    assert json.loads(inventory)["packages"] == {"vite@8": "MIT"}
+    assert b"vite@8 (MIT)" in report
     assert b"Vite core notice" in report
     assert b"Build-only notice" not in report

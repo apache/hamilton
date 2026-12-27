@@ -33,29 +33,27 @@ the `frontend` directory, while the backend is running on localhost:8000.
 ## Reviewing bundled licenses
 
 From `ui/frontend`, run `npm ci`, `npm run build`, then `npm run licenses`.
-Python 3.11 or later is required. The last command checks the committed
-`bundle-licenses.json` and writes `build/THIRD-PARTY-LICENSES.txt` for the wheel.
-Run `python3 check_licenses.py --wheel PATH` with the same npm installation
-to verify the wheel using its own source maps and attribution file.
+Python 3.11 or later is required. The last command generates
+`build/THIRD-PARTY-LICENSES.txt` from the current build. The release helper runs
+`python3 check_licenses.py --wheel PATH` with the same npm installation before
+signing. It regenerates the expected credits from the wheel’s own bundle and
+fails if the packaged file is missing or differs.
 
-The inventory covers every emitted JavaScript source map, the generated
-Rolldown runtime, Vite preload helper, stylesheet inputs, Tailwind plugins, react-icons
-families and hashes of standalone assets. The npm package for
+The generator reads every emitted JavaScript source map and the CSS inputs.
+It also accounts for the Rolldown runtime, Vite preload helper, Tailwind plugins
+and React Icons families. The npm package for
 `@uiw/react-json-view` omits its [upstream MIT text](https://github.com/uiwjs/react-json-view/blob/main/LICENSE),
 so we include that version's attribution in `uiw-license.txt`.
 
-Keep source paths in the maps for inventory checks and exclude embedded source
+Keep source paths in the maps for package discovery and exclude embedded source
 text from the wheel. Tailwind and Vite share `tailwind-plugins.json` so the
 wheel records the plugins used to generate CSS. For MIT icon families,
 `icon-licenses/<family>.txt` contains the source URL and upstream notice.
 On React Icons updates, compare the versions in its README with these sources
 and review the credits for the CC BY icons in the backend README.
 
-When the check flags drift, run `npm run licenses -- --update` locally.
-Inspect the inventory diff and generated attribution file before committing.
-Review additions against the [ASF licensing guidelines](https://www.apache.org/legal/resolved.html),
+Review new dependencies against the [ASF licensing guidelines](https://www.apache.org/legal/resolved.html),
 including upstream NOTICE obligations and individual icon family terms.
-Check embedded images, fonts, CSS and other inline assets manually. Verify
-provenance and add required attributions for new static assets before approving
-their hashes. Unknown package licenses and missing texts require an explicit
-decision in the checker. Updating the snapshot alone does not approve a license.
+Check standalone and embedded assets such as images and fonts manually and
+add any required credits. The generator rejects unknown package licenses and
+missing license texts.
