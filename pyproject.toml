@@ -315,6 +315,7 @@ name = "hamilton"
 
 [tool.flit.sdist]
 include = [
+    ".rat-excludes",
     "LICENSE",
     "NOTICE",
     "DISCLAIMER",

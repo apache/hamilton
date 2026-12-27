@@ -234,18 +234,13 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     env = os.environ.copy()
     env.setdefault("SOURCE_DATE_EPOCH", str(int((package / "pyproject.toml").stat().st_mtime)))
     flit = ["flit", "build", "--no-use-vcs"]
-    wheel_license = package / "LICENSE-wheel"
-    is_ui = config["name"] == "apache-hamilton-ui"
 
-    if is_ui or wheel_license.exists():
+    if config["name"] == "apache-hamilton-ui":
         subprocess.run([*flit, "--format", "sdist"], cwd=package, env=env, check=True)
-        if is_ui:
-            frontend = root / "ui/frontend"
-            for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
-                subprocess.run(command, cwd=frontend, env=env, check=True)
-            _stage_ui_assets(root, package, frontend)
-        if wheel_license.exists():
-            shutil.copyfile(wheel_license, package / "LICENSE")
+        frontend = root / "ui/frontend"
+        for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
+            subprocess.run(command, cwd=frontend, env=env, check=True)
+        _stage_ui_assets(root, package, frontend)
         flit.extend(["--format", "wheel"])
 
     subprocess.run(flit, cwd=package, env=env, check=True)

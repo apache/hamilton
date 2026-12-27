@@ -38,6 +38,11 @@ suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
 `incubating` in the release version. Only the official Apache archive carries
 that label.
 
+The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
+The wheel omits that test. Flit uses `project.license-files` to package
+`LICENSE-wheel` in both the release wheel and a wheel built from the sdist.
+Keep both license files in the sdist.
+
 # Packages
 
 Apache Hamilton consists of 5 independently versioned packages:
@@ -317,7 +322,7 @@ source .venv/bin/activate
 uv pip install --group release --no-sources
 
 # Download Apache RAT for license verification
-curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
+curl -O https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
 ```
 
 ### Step 3: Run Automated Verification
@@ -333,7 +338,7 @@ cp ../${SDIST}* dist/
 cp ../${WHEEL_NAME}* dist/
 
 # Verify everything (signatures + checksums + license headers)
-python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py all --rat-jar apache-rat-0.18.jar
 ```
 
 You can also run individual checks:
@@ -343,7 +348,7 @@ You can also run individual checks:
 python scripts/verify_apache_artifacts.py signatures
 
 # License headers only
-python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.15.jar
+python scripts/verify_apache_artifacts.py licenses --rat-jar apache-rat-0.18.jar
 
 # Validate wheel metadata
 python scripts/verify_apache_artifacts.py twine-check
@@ -448,8 +453,9 @@ python -c "import hamilton; print(hamilton.version.VERSION)"
 ## Rehearse all five releases locally
 
 From the repository root, run the same signed release checks for core, SDK,
-UI, LSP and Contrib. Install Git, uv, GnuPG and Node.js 24 with npm first.
-Allow network access for the Python and frontend dependencies.
+UI, LSP and Contrib. Install Git, uv, GnuPG, Java 17, curl and Node.js 24
+with npm first. The suite downloads Apache RAT once, checks legal files
+and scans both source archives. Allow network access for dependencies.
 
 ```bash
 uv run --no-project --python 3.11 --with pytest python -m pytest -v tests/test_release_packages.py
@@ -462,8 +468,10 @@ both Python distributions. No tag is pushed and nothing is staged on SVN.
 Commit changes before testing them. Ordinary `pytest tests/` runs omit
 these builds.
 
-A sixth case retries a signed core release with an empty GPG keyring.
-It checks that the failed attempt preserves all nine files and creates no tag.
+The LSP rehearsal also builds a wheel directly from the sdist with Flit and
+checks its license. Separate failure cases check that the verifier rejects
+altered LSP artifacts and a corrupt RAT JAR, and that a failed signing retry
+preserves the previous core release without creating a tag.
 
 To rehearse one package, select its pytest case, for example
 `'tests/test_release_packages.py::test_complete_release[ui]'`.
