@@ -48,3 +48,15 @@ def test_plotly_static_writer(figure: matplotlib.figure.Figure, tmp_path: pathli
 
     assert file_path.exists()
     assert metadata[FILE_METADATA]["path"] == str(file_path)
+
+
+def test_matplotlib_writer_includes_dpi_in_saving_kwargs(tmp_path: pathlib.Path) -> None:
+    writer = MatplotlibWriter(path=tmp_path / "figure.png", dpi=300)
+
+    assert writer._get_saving_kwargs()["dpi"] == 300
+
+
+def test_matplotlib_writer_omits_dpi_when_none(tmp_path: pathlib.Path) -> None:
+    writer = MatplotlibWriter(path=tmp_path / "figure.png")
+
+    assert "dpi" not in writer._get_saving_kwargs()
