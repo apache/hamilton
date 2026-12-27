@@ -74,6 +74,7 @@ class Node:
         namespace: tuple[str, ...] = (),
         originating_functions: tuple[Callable, ...] | None = None,
         optional_values: dict[str, Any] | None = None,
+        bound_arguments: tuple[Any, ...] = (),
     ):
         """Constructor for our Node object.
 
@@ -84,6 +85,7 @@ class Node:
         :param node_source: whether this is something someone has to pass in.
         :param input_types: the input parameters and their types.
         :param tags: the set of tags that this node contains.
+        :param bound_arguments: what a decorator or materializer fixed for this node, see the property.
         """
         if tags is None:
             tags = dict()
@@ -101,6 +103,7 @@ class Node:
         self._input_types = {}
         self._originating_functions = originating_functions
         self._default_parameter_values = {}
+        self._bound_arguments = bound_arguments
 
         if self._node_source in (
             NodeType.STANDARD,
@@ -170,6 +173,15 @@ class Node:
     def default_parameter_values(self) -> dict[str, Any]:
         """Only returns parameters for which we have optional values."""
         return self._default_parameter_values
+
+    @property
+    def bound_arguments(self) -> tuple[Any, ...]:
+        """What decorators and materializers fixed for this node, e.g. with ``value(...)``.
+
+        These arguments aren't dependencies and don't have to be in the source code of the function,
+        so caching needs them to notice that they changed. It versions each of them by itself.
+        """
+        return self._bound_arguments
 
     def requires(self, dependency: str) -> bool:
         """Returns whether or not this node requires the given dependency.
@@ -342,6 +354,7 @@ class Node:
             optional_values=self.default_parameter_values.copy()
             if self.default_parameter_values
             else {},
+            bound_arguments=self.bound_arguments,
         )
         constructor_args.update(**overrides)
         out = Node(**constructor_args)
@@ -394,7 +407,16 @@ class Node:
             input_names.get(k, k): v for k, v in self.input_types.items() if k not in input_values
         }
         # out = self.copy_with(callabl=new_callable, input_types=new_input_types)
-        out = self.copy_with(callabl=fn_to_use, input_types=new_input_types)
+        out = self.copy_with(
+            callabl=fn_to_use,
+            input_types=new_input_types,
+            bound_arguments=(
+                *self.bound_arguments,
+                input_names,
+                *input_values,
+                *input_values.values(),
+            ),
+        )
         return out
 
     def transform_output(

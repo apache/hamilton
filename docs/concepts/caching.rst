@@ -59,7 +59,7 @@ Understanding the ``cache_key`` is important to understand why a node is recompu
 
 - ``node_name``: name of the node
 - ``code_version``: version of the node's code
-- ``dependencies_data_versions``: ``data_version`` of each dependency of the node
+- ``dependencies_data_versions``: ``data_version`` of each dependency of the node. If a decorator or materializer passes values to the node, such as ``value(3)`` in ``@parameterize`` or ``path=`` in ``from_.csv()``, their ``data_version`` is stored under ``<bound_arguments>``.
 
 .. code-block:: json
 

@@ -19,9 +19,11 @@ import collections
 import dataclasses
 import enum
 import functools
+import inspect
 import json
 import logging
 import pathlib
+import pickle
 import uuid
 from collections.abc import Callable, Collection
 from datetime import datetime, timezone
@@ -830,6 +832,32 @@ class HamiltonCacheAdapter(
         # stuff the internal function call to not log event
         return self._version_data(result=result, run_id=run_id, node_name=None)
 
+    @staticmethod
+    def _version_bound_argument(argument: Any) -> str:
+        """Version an argument that a decorator or materializer fixed for a node.
+
+        Functions and classes are versioned by their source code, and other arguments that can't
+        be hashed by their pickle. If that isn't possible either, only the type counts, because
+        with a random version, as for unhashable results, the node would run every time.
+        """
+        if inspect.isfunction(argument):
+            hash_argument = graph_types.hash_function_source
+        elif inspect.isclass(argument):
+            hash_argument = graph_types.hash_source_code
+        else:
+            hash_argument = fingerprinting.hash_value
+
+        version = None
+        for strategy in (hash_argument, pickle.dumps):
+            try:
+                version = strategy(argument)
+            except Exception:  # each library has its own errors for what it can't pickle
+                continue
+            if version != fingerprinting.UNHASHABLE:
+                break
+        type_ = type(argument)
+        return fingerprinting.hash_value([type_.__module__, type_.__qualname__, version])
+
     def version_code(self, node_name: str, run_id: str | None = None) -> str:
         """Create a unique code version for the source code defining the node"""
         run_id = self.last_run_id if run_id is None else run_id
@@ -1240,6 +1268,11 @@ class HamiltonCacheAdapter(
                 dep_data_version = "<unhashable>" + f"_{uuid.uuid4()}"
 
             dependencies_data_versions[dep_name] = dep_data_version
+
+        if node_.bound_arguments:
+            dependencies_data_versions["<bound_arguments>"] = fingerprinting.hash_value(
+                [self._version_bound_argument(argument) for argument in node_.bound_arguments]
+            )
 
         # create cache_key before execution; will be reused during and after execution
         cache_key = create_cache_key(

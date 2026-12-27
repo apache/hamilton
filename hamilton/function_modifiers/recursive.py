@@ -122,7 +122,13 @@ def create_static_node(
         return _value
 
     return node.Node(
-        name=name, typ=typ, callabl=node_fn, input_types={}, namespace=namespace, tags=tags
+        name=name,
+        typ=typ,
+        callabl=node_fn,
+        input_types={},
+        namespace=namespace,
+        tags=tags,
+        bound_arguments=(value,),
     )
 
 

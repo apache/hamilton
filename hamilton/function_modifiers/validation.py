@@ -60,6 +60,7 @@ class BaseDataValidationDecorator(base.NodeTransformer):
             node_source=node_.node_role,
             input_types=node_.input_types,
             tags=node_.tags,
+            bound_arguments=node_.bound_arguments,
         )
         validators = self.get_validators(node_)
         validator_nodes = []
@@ -111,6 +112,11 @@ class BaseDataValidationDecorator(base.NodeTransformer):
                         DATA_VALIDATOR_ORIGINAL_OUTPUT_TAG: node_.name,
                     },
                 },
+                bound_arguments=(
+                    type(validator).__qualname__,
+                    *vars(validator),
+                    *vars(validator).values(),
+                ),
             )
             validator_name_map[validator_node_name] = validator
             validator_nodes.append(validator_node)
@@ -161,6 +167,7 @@ class BaseDataValidationDecorator(base.NodeTransformer):
                 },
             },
             tags=node_.tags,
+            bound_arguments=tuple(validator.importance for validator in validators),
         )
         return [*validator_nodes, final_node, raw_node]
 

@@ -239,7 +239,12 @@ class does(base.NodeCreator):
             final_kwarg_values = does.map_kwargs(final_kwarg_values, self.argument_mapping)
             return self.replacing_function(**final_kwarg_values)
 
-        return [node.Node.from_fn(fn).copy_with(callabl=wrapper_function)]
+        return [
+            node.Node.from_fn(fn).copy_with(
+                callabl=wrapper_function,
+                bound_arguments=(self.replacing_function, self.argument_mapping),
+            )
+        ]
 
 
 def get_default_tags(fn: Callable) -> dict[str, str]:
@@ -1414,7 +1419,9 @@ def chain_transforms(
                 f"with{('_' if not fn_name.startswith('_') else '') + fn_name}{postfix}",
             )
             node_namespace = applicable.resolve_namespace(fn.__name__)
-            raw_node = raw_node.copy_with(namespace=node_namespace, name=node_name)
+            raw_node = raw_node.copy_with(
+                namespace=node_namespace, name=node_name, bound_arguments=(applicable.fn,)
+            )
             # TODO -- validate that the first parameter is the right type/all the same
             fn_count[fn_name] += 1
             upstream_inputs, literal_inputs = applicable.bind_function_args(target_arg)
