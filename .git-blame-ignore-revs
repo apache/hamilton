@@ -1,3 +1,26 @@
-# To use this file locally > git blame --ignore-revs-file .git-blame-ignore-revs
-# reformats repo to use black
-f273cd5725239cfc39ce05924e7384b3886b593b
+# Commits to ignore when running `git blame` (automatically used by GitHub).
+# To use this file locally:
+#   git blame --ignore-revs-file .git-blame-ignore-revs <file>
+# Or configure git to use it by default in this repository:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Reformats entire codebase with black
+e929e75c4c45d0ba6fe1ff0add28bb26e1bb35cd
+
+# Updates pre-commit hooks (Black 23.11.0, isort 5.12.0) (PR #568)
+f9eed742272c41fac0758d8b83cdf28119f6e816
+
+# Fixes inconsistency between pre-commit and git hook (isort on test files) (PR #573)
+67278b9530bb8ecbdf8215fcbc7ea74f03bfc10d
+
+# Fixing so py docs examples are skipped from formatting (Black 24.1.1 reformat) (PR #672)
+3ea00682a24e84070090d4f68a75345177fa0faa
+
+# Run ruff format (incl. on some docstrings) (PR #1089)
+c5396463b48f0b0b20907f3fc9b278e430678a5c
+
+# Enable ruff import sorting, remove isort (PR #1089)
+b8ddb081b809950b8ba9c4d74c2fb94058e3a805
+
+# Add valid prettier config and run format on UI frontend (PR #1488)
+4bd61f6d46268af2a43056f3732df15496e98a0a
