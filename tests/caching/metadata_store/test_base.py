@@ -218,6 +218,34 @@ def test_delete_all_leaves_metadata_store_ready_for_reuse(metadata_store):
     assert metadata_store.get_run(run_id="after-reset")[0]["data_version"] == "new"
 
 
+def test_sqlite_delete_all_is_atomic_in_autocommit_mode(tmp_path):
+    metadata_store = SQLiteMetadataStore(path=tmp_path, connection_kwargs={"isolation_level": None})
+    cache_key = _mock_cache_key()
+    metadata_store.initialize(run_id="before-reset")
+    metadata_store.set(cache_key=cache_key, data_version="old", run_id="before-reset")
+    metadata_store.connection.execute(
+        """\
+        CREATE TRIGGER block_cache_metadata_delete BEFORE DELETE ON cache_metadata
+        BEGIN
+            SELECT RAISE(ABORT, 'cache_metadata delete blocked');
+        END
+        """
+    )
+
+    with pytest.raises(sqlite3.DatabaseError, match="cache_metadata delete blocked"):
+        metadata_store.delete_all()
+
+    observer = sqlite3.connect(str(metadata_store._path))
+    try:
+        counts = [
+            observer.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("history", "cache_metadata", "run_ids")
+        ]
+    finally:
+        observer.close()
+    assert counts == [1, 1, 1]
+
+
 @pytest.mark.parametrize("metadata_store", IMPLEMENTATIONS, indirect=True)
 def test_get_run_ids_returns_ordered_list(metadata_store):
     pre_run_ids = metadata_store.get_run_ids()

@@ -217,6 +217,9 @@ class SQLiteMetadataStore(MetadataStore):
     def delete_all(self) -> None:
         """Clear stored metadata while keeping the schema available for new runs."""
         with self.connection as connection:
+            # Begin explicitly so the deletes stay atomic when
+            # ``connection_kwargs`` disables implicit transactions.
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM history")
             connection.execute("DELETE FROM cache_metadata")
             connection.execute("DELETE FROM run_ids")
