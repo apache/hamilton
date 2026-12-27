@@ -20,6 +20,7 @@ complex types, many tests are not "true" unit tests. The base cases are
 the original `hash_value()` and the `hash_primitive()` functions.
 """
 
+import datetime
 import functools
 import hashlib
 import importlib
@@ -467,6 +468,74 @@ def test_hash_pandas_with_unhashable_cells_is_unhashable(obj):
     """Cells that pandas can't hash (list, dict, set, ndarray) must yield UNHASHABLE
     rather than raising, so the caching adapter can fall back to recomputing."""
     assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
+
+
+HOURS = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC")
+
+
+def _categories(categories, ordered=False):
+    return pd.Categorical(["low", "high"], categories=categories, ordered=ordered)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param(
+            pd.Series([1, 2], index=HOURS),
+            pd.Series([1, 2], index=HOURS.tz_convert("Asia/Kolkata")),
+            id="time-zone-of-index",
+        ),
+        pytest.param(
+            pd.Series([1, 2], index=HOURS),
+            pd.Series([1, 2], index=pd.DatetimeIndex(list(HOURS))),
+            id="frequency-of-index",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": [1]}, index=pd.Index(["a"], name="city")),
+            pd.DataFrame({"x": [1]}, index=pd.Index(["a"], name="town")),
+            id="name-of-index",
+        ),
+        pytest.param(
+            pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["from", "to"])),
+            pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["to", "from"])),
+            id="names-of-multiindex",
+        ),
+        pytest.param(
+            pd.DataFrame([[1]], columns=pd.Index(["a"], name="city")),
+            pd.DataFrame([[1]], columns=pd.Index(["a"], name="town")),
+            id="name-of-columns",
+        ),
+        pytest.param(
+            pd.Series(_categories(["low", "high"], ordered=True)),
+            pd.Series(_categories(["high", "low"], ordered=True)),
+            id="order-of-categories",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": _categories(["low", "high"])}),
+            pd.DataFrame({"x": _categories(["low", "high"], ordered=True)}),
+            id="ordered-categories",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": _categories(["low", "high"])}),
+            pd.DataFrame({"x": _categories(["low", "high", "none"])}),
+            id="unused-category",
+        ),
+        pytest.param(
+            pd.Series([1, 2], index=_categories(["low", "high"], ordered=True)),
+            pd.Series([1, 2], index=_categories(["high", "low"], ordered=True)),
+            id="categories-of-index",
+        ),
+        pytest.param(
+            pd.Series([datetime.date(2026, 1, 1)], dtype=object),
+            pd.Series(["2026-01-01"], dtype=object),
+            id="type-of-objects",
+        ),
+    ],
+)
+def test_hash_pandas_different_schemas_differ(a, b):
+    """The row hashes are the same for both objects, but a node can depend on the difference."""
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(a.copy())
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
 
 
 def test_hash_polars_different_columns_differ():

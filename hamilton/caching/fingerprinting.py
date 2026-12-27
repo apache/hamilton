@@ -300,6 +300,28 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
     return _hash_bytes(buffer)
 
 
+def _describe_pandas_values(values) -> str:
+    """Describe the dtype of a pandas Series or Index.
+
+    Neither ``str(dtype)`` nor the row hashes include the categories, their order, or
+    whether an object column holds dates, numbers or strings.
+    """
+    import pandas as pd
+
+    dtype = values.dtype
+    if isinstance(dtype, pd.CategoricalDtype):
+        return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
+    if dtype == object:
+        return f"{dtype}:{pd.api.types.infer_dtype(values)}"
+    return str(dtype)
+
+
+def _describe_pandas_index(index) -> str:
+    """Describe the names, dtypes (including a time zone) and frequency of an index."""
+    levels = [_describe_pandas_values(level) for level in getattr(index, "levels", [index])]
+    return f"{list(index.names)}:{levels}:{getattr(index, 'freq', None)}"
+
+
 @hash_value.register(h_databackends.AbstractPandasDataFrame)
 @hash_value.register(h_databackends.AbstractPandasColumn)
 def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
@@ -307,9 +329,9 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
 
     ``pandas.util.hash_pandas_object`` computes a uint64 hash per row in a
     single vectorized pass; we hash that buffer in one shot rather than
-    iterating over rows in Python. Column names and dtypes (the schema) are
-    folded in so that frames carrying identical cell values under different
-    schemas do not collide.
+    iterating over rows in Python. The names and dtypes of the columns and of
+    the index (the schema) are folded in so that frames carrying identical cell
+    values under different schemas do not collide.
 
     The hash is order-sensitive: reordering rows changes the per-row hash
     buffer and therefore the fingerprint.
@@ -322,9 +344,12 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         # object cells such as list, dict, set or ndarray can't be hashed by pandas
         return UNHASHABLE
     if hasattr(obj, "columns"):
-        schema = f"{list(obj.columns)}:{[str(dtype) for dtype in obj.dtypes]}"
+        dtypes = [_describe_pandas_values(column) for _, column in obj.items()]
+        schema = f"{list(obj.columns)}:{dtypes}:{_describe_pandas_index(obj.columns)}"
     else:
-        schema = f"{getattr(obj, 'name', None)}:{obj.dtype}"
+        schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
+    # an Index has no index of its own
+    schema += f":{_describe_pandas_index(getattr(obj, 'index', obj))}"
     return _hash_bytes(schema.encode() + row_hashes)
 
 
