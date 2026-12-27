@@ -811,6 +811,29 @@ def test_extract_columns_fill_with(a: list[int], fill: int | str) -> None:
     assert result["b"].to_list() == [fill] * len(a)
 
 
+def test_extract_columns_fill_with_series() -> None:
+    @extract_columns("b", fill_with=pl.Series("other", [3, 4]))
+    def df() -> pl.DataFrame:
+        return pl.DataFrame({"a": [1, 2]})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+    result = dr.execute(["df", "b"])
+
+    assert result["df"].to_dict(as_series=False) == {"a": [1, 2], "b": [3, 4]}
+    assert result["b"].to_list() == [3, 4]
+
+
+def test_extract_columns_fill_with_series_of_another_length() -> None:
+    @extract_columns("b", fill_with=pl.Series([3, 4]))
+    def df() -> pl.DataFrame:
+        return pl.DataFrame({"a": [1, 2, 3]})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+
+    with pytest.raises(pl.exceptions.ShapeError):
+        dr.execute(["b"])
+
+
 def test_extract_columns_fill_with_async() -> None:
     async def df() -> pl.DataFrame:
         return pl.DataFrame({"a": [1, 2]})
