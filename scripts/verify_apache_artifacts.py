@@ -24,19 +24,19 @@ Checks signatures, checksums, licenses, and archive integrity.
 
 Usage:
     # List contents of an artifact
-    uv run python scripts/verify_apache_artifacts.py list-contents dist/apache-hamilton-0.41.0-incubating-src.tar.gz
+    uv run --no-project python scripts/verify_apache_artifacts.py list-contents dist/apache-hamilton-0.41.0-incubating-src.tar.gz
 
     # Verify signatures and checksums
-    uv run python scripts/verify_apache_artifacts.py signatures
+    uv run --no-project python scripts/verify_apache_artifacts.py signatures
 
     # Verify licenses with Apache RAT
-    uv run python scripts/verify_apache_artifacts.py licenses --rat-jar path/to/apache-rat.jar
+    uv run --no-project python scripts/verify_apache_artifacts.py licenses --rat-jar path/to/apache-rat.jar
 
     # Verify everything
-    uv run python scripts/verify_apache_artifacts.py all --rat-jar path/to/apache-rat.jar
+    uv run --no-project python scripts/verify_apache_artifacts.py all --rat-jar path/to/apache-rat.jar
 
     # Specify custom artifacts directory
-    uv run python scripts/verify_apache_artifacts.py signatures --artifacts-dir /path/to/dist
+    uv run --no-project python scripts/verify_apache_artifacts.py signatures --artifacts-dir /path/to/dist
 """
 
 import argparse
@@ -336,16 +336,18 @@ def _scan_source(source: Path, jar: Path, report: Path, report_only: bool) -> bo
 
 
 def _check_legal_files(
-    package: Path, read_file, *, wheel: bool = False, archive: str = "", prefix: Path = Path(".")
+    package: Path,
+    read_file,
+    *,
+    archive: str,
+    prefix: Path = Path("."),
+    license_name: str = "LICENSE",
 ) -> None:
     """Compare the three standard legal files against their release inputs."""
-    for name in ("LICENSE", "NOTICE", "DISCLAIMER"):
+    for name in (license_name, "NOTICE", "DISCLAIMER"):
         reference = package / name
-        if name == "LICENSE":
-            if wheel and (package / "LICENSE-wheel").is_file():
-                reference = package / "LICENSE-wheel"
-            elif (package / "LICENSE-python").is_file():
-                reference = package / "LICENSE-python"
+        if name == "LICENSE" and (package / "LICENSE-python").is_file():
+            reference = package / "LICENSE-python"
         member = (prefix / name).as_posix()
         if read_file(member) != reference.read_bytes():
             raise ValueError(f"{archive}: {member} does not match {reference}")
@@ -361,7 +363,8 @@ def _verify_wheel_licenses(wheel: Path, package: Path, prefix: str) -> None:
                 raise ValueError(f"{wheel.name}: expected exactly one {member}")
             return archive.read(member)
 
-        _check_legal_files(package, read_file, wheel=True, archive=wheel.name)
+        license_name = "LICENSE-wheel" if (package / "LICENSE-wheel").is_file() else "LICENSE"
+        _check_legal_files(package, read_file, archive=wheel.name, license_name=license_name)
 
 
 def verify_licenses(artifacts_dir: str, rat_jar_path: str, report_only: bool = False) -> bool:
@@ -598,23 +601,23 @@ def main():
         epilog="""
 Examples:
   # List contents of a specific artifact
-  uv run python scripts/verify_apache_artifacts.py list-contents dist/apache-hamilton-0.41.0-incubating-src.tar.gz
-  uv run python scripts/verify_apache_artifacts.py list-contents dist/apache_hamilton-0.41.0-py3-none-any.whl
+  uv run --no-project python scripts/verify_apache_artifacts.py list-contents dist/apache-hamilton-0.41.0-incubating-src.tar.gz
+  uv run --no-project python scripts/verify_apache_artifacts.py list-contents dist/apache_hamilton-0.41.0-py3-none-any.whl
 
   # Verify signatures and checksums only
-  uv run python scripts/verify_apache_artifacts.py signatures
+  uv run --no-project python scripts/verify_apache_artifacts.py signatures
 
   # Verify licenses with Apache RAT
-  uv run python scripts/verify_apache_artifacts.py licenses --rat-jar /path/to/apache-rat.jar
+  uv run --no-project python scripts/verify_apache_artifacts.py licenses --rat-jar /path/to/apache-rat.jar
 
   # Verify everything
-  uv run python scripts/verify_apache_artifacts.py all --rat-jar /path/to/apache-rat.jar
+  uv run --no-project python scripts/verify_apache_artifacts.py all --rat-jar /path/to/apache-rat.jar
 
   # Report-only mode (don't fail on license issues)
-  uv run python scripts/verify_apache_artifacts.py licenses --rat-jar /path/to/apache-rat.jar --report-only
+  uv run --no-project python scripts/verify_apache_artifacts.py licenses --rat-jar /path/to/apache-rat.jar --report-only
 
   # Custom artifacts directory
-  uv run python scripts/verify_apache_artifacts.py all --artifacts-dir /path/to/artifacts --rat-jar /path/to/rat.jar
+  uv run --no-project python scripts/verify_apache_artifacts.py all --artifacts-dir /path/to/artifacts --rat-jar /path/to/rat.jar
         """,
     )
 

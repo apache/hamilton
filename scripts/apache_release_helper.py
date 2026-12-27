@@ -234,29 +234,13 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     env = os.environ.copy()
     env.setdefault("SOURCE_DATE_EPOCH", str(int((package / "pyproject.toml").stat().st_mtime)))
     flit = ["flit", "build", "--no-use-vcs"]
-    wheel_license = package / "LICENSE-wheel"
-    is_ui = config["name"] == "apache-hamilton-ui"
 
-    if is_ui or wheel_license.exists():
+    if config["name"] == "apache-hamilton-ui":
         subprocess.run([*flit, "--format", "sdist"], cwd=package, env=env, check=True)
-        if is_ui:
-            frontend = root / "ui/frontend"
-            for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
-                subprocess.run(command, cwd=frontend, env=env, check=True)
-            _stage_ui_assets(root, package, frontend)
-        if wheel_license.exists():
-            # The sdist selects LICENSE-wheel for ordinary Flit builds. Stage the
-            # same text as LICENSE in the disposable release wheel build only.
-            project = package / "pyproject.toml"
-            config_text = project.read_text()
-            wheel_config = config_text.replace(
-                'license-files = ["LICENSE-wheel", "NOTICE", "DISCLAIMER"]',
-                'license-files = ["LICENSE", "NOTICE", "DISCLAIMER"]',
-            )
-            if wheel_config == config_text:
-                raise ValueError(f"Could not stage the wheel license in {project}")
-            project.write_text(wheel_config)
-            shutil.copyfile(wheel_license, package / "LICENSE")
+        frontend = root / "ui/frontend"
+        for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
+            subprocess.run(command, cwd=frontend, env=env, check=True)
+        _stage_ui_assets(root, package, frontend)
         flit.extend(["--format", "wheel"])
 
     subprocess.run(flit, cwd=package, env=env, check=True)

@@ -39,9 +39,9 @@ suffix, and [PEP 440](https://peps.python.org/pep-0440/) does not allow
 that label.
 
 The LSP sdist includes a pygls-derived test, so its `LICENSE` credits pygls.
-Wheels omit the test. Keep `LICENSE-wheel` in the sdist and in the LSP
-`project.license-files` setting so plain Flit builds select the wheel text.
-The release helper packages that same text as `LICENSE` in the release wheel.
+The wheel omits that test. Flit uses `project.license-files` to package
+`LICENSE-wheel` in both the release wheel and a wheel built from the sdist.
+Keep both license files in the sdist.
 
 # Packages
 
@@ -468,8 +468,10 @@ both Python distributions. No tag is pushed and nothing is staged on SVN.
 Commit changes before testing them. Ordinary `pytest tests/` runs omit
 these builds.
 
-A sixth case retries a signed core release with an empty GPG keyring.
-It checks that the failed attempt preserves all nine files and creates no tag.
+The LSP rehearsal also builds a wheel directly from the sdist with Flit and
+checks its license. Separate failure cases check that the verifier rejects
+altered LSP artifacts and a corrupt RAT JAR, and that a failed signing retry
+preserves the previous core release without creating a tag.
 
 To rehearse one package, select its pytest case, for example
 `'tests/test_release_packages.py::test_complete_release[ui]'`.

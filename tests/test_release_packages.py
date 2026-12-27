@@ -24,6 +24,7 @@ import subprocess
 import tarfile
 import tempfile
 import tomllib
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -133,15 +134,20 @@ def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
             assert archive.getmember(f"{prefix}/{filename}").isfile()
 
     run("twine", "check", sdist, wheel)
-    run(
-        "python",
-        "scripts/verify_apache_artifacts.py",
-        "licenses",
-        "--artifacts-dir",
-        dist,
-        "--rat-jar",
-        rat_jar,
-    )
+    run(*license_command(dist, rat_jar))
+    if key == "lsp":
+        # A user building the sdist with plain Flit must get the same wheel license.
+        with tarfile.open(sdist) as archive:
+            archive.extractall(tmp_path, filter="data")
+        unpacked = tmp_path / stem
+        run("flit", "build", "--no-use-vcs", "--format", "wheel", cwd=unpacked)
+        expected = (project.parent / "LICENSE-wheel").read_bytes()
+        for path in (wheel, unpacked / "dist" / wheel.name):
+            with zipfile.ZipFile(path) as archive:
+                licenses = f"{stem}.dist-info/licenses"
+                assert archive.read(f"{licenses}/LICENSE-wheel") == expected
+                assert f"{licenses}/LICENSE" not in archive.namelist()
+
     with tarfile.open(source) as archive:
         archive.extractall(tmp_path, filter="data")
     root = tmp_path / prefix
@@ -168,7 +174,19 @@ def rat_jar(tmp_path_factory):
     return jar
 
 
-def test_licenses_rejects_invalid_lsp_sources(checkout, rat_jar, tmp_path):
+def license_command(dist, jar):
+    return [
+        "python",
+        "scripts/verify_apache_artifacts.py",
+        "licenses",
+        "--artifacts-dir",
+        dist,
+        "--rat-jar",
+        jar,
+    ]
+
+
+def test_licenses_rejects_invalid_release(checkout, rat_jar, tmp_path):
     project = Path(PROJECTS["lsp"])
     version = tomllib.loads((project / "pyproject.toml").read_text())["project"]["version"]
     run("python", HELPER, "--package", "lsp", version, "0")
@@ -176,12 +194,25 @@ def test_licenses_rejects_invalid_lsp_sources(checkout, rat_jar, tmp_path):
     source = f"apache-hamilton-lsp-{version}-incubating-src.tar.gz"
     sdist = f"apache_hamilton_lsp-{version}.tar.gz"
 
+    def expect_failure(artifacts, *messages, jar=rat_jar):
+        result = subprocess.run(license_command(artifacts, jar), capture_output=True, text=True)
+        output = result.stdout + result.stderr
+        assert result.returncode != 0, output
+        for message in messages:
+            assert message in output, output
+
+    bad_jar = tmp_path / "corrupt.jar"
+    bad_jar.write_bytes(rat_jar.read_bytes()[:100])
+    expect_failure(dist, "SHA256 mismatch", jar=bad_jar)
+
     # Change only one member of one archive per invocation of the voter CLI.
     for index, (archive, member) in enumerate(
         [
             (source, "scripts/new_check.sh"),
             (sdist, "scripts/new_check.sh"),
+            (sdist, "tests/unlicensed.py"),
             (source, f"{project}/LICENSE-wheel"),
+            (sdist, "LICENSE-wheel"),
             (source, f"{project}/tests/ls_setup.py"),
             (sdist, "tests/ls_setup.py"),
         ]
@@ -195,6 +226,8 @@ def test_licenses_rejects_invalid_lsp_sources(checkout, rat_jar, tmp_path):
         if target.suffix == ".sh":
             target.parent.mkdir(exist_ok=True)
             target.write_text("#!/bin/sh\necho hello\n")
+        elif target.name == "unlicensed.py":
+            target.write_text("print('hello')\n")
         elif target.name == "LICENSE-wheel":
             shutil.copyfile(target.with_name("LICENSE"), target)
         else:
@@ -202,25 +235,22 @@ def test_licenses_rejects_invalid_lsp_sources(checkout, rat_jar, tmp_path):
         with tarfile.open(artifacts / archive, "w:gz") as tar:
             tar.add(root, arcname=root.name)
 
-        result = subprocess.run(
-            [
-                "python",
-                "scripts/verify_apache_artifacts.py",
-                "licenses",
-                "--artifacts-dir",
-                artifacts,
-                "--rat-jar",
-                rat_jar,
-            ],
-            capture_output=True,
-            text=True,
-        )
-        output = result.stdout + result.stderr
-        assert result.returncode != 0, output
         if target.suffix == ".sh":
-            assert f"Missing header: {member}" in output, output
+            expect_failure(artifacts, f"Missing header: {member}")
+        elif target.name == "unlicensed.py":
+            expect_failure(artifacts, member)
         else:
-            assert archive in output and member in output, output
+            expect_failure(artifacts, archive, member)
+
+    # Substitute the source license in a real wheel, leaving both tarballs intact.
+    wheel = next(dist.glob("*.whl"))
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall(tmp_path / "wheel")
+    member = next((tmp_path / "wheel").glob("*.dist-info/licenses/LICENSE-wheel"))
+    shutil.copyfile(project / "LICENSE", member)
+    shutil.make_archive(str(tmp_path / "changed"), "zip", tmp_path / "wheel")
+    (tmp_path / "changed.zip").replace(wheel)
+    expect_failure(dist, wheel.name, "LICENSE-wheel")
 
 
 def test_failed_signing_preserves_previous_release(checkout, signing_key):
