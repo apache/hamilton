@@ -734,9 +734,12 @@ def _determine_fields_to_extract(
         f"`typing.Dict[str, int]`), not: {output_type}"
     )
 
-    if output_type == dict or output_type == dict:
+    if output_type is dict or (
+        typing.get_origin(output_type) is dict and not typing.get_args(output_type)
+    ):
         # NOTE: typing_inspect.is_generic_type(typing.Dict) without type parameters returns True,
-        #       so we need to address the bare dictionaries first before generics.
+        #       so we need to address the bare dictionaries (`dict` and `typing.Dict`) first
+        #       before generics.
         if fields is None or not isinstance(fields, dict):
             raise base.InvalidDecoratorException(
                 "When extracting fields from a function that returns a bare `dict` output without "
@@ -744,7 +747,7 @@ def _determine_fields_to_extract(
             )
     elif typing_inspect.is_generic_type(output_type):
         base_type = typing_inspect.get_origin(output_type)
-        if base_type != dict and base_type != dict:
+        if base_type is not dict:
             raise base.InvalidDecoratorException(output_type_error)
         if fields is None:
             raise base.InvalidDecoratorException(
