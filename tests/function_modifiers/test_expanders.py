@@ -17,6 +17,7 @@
 
 import asyncio
 import sys
+import typing
 from typing import Any, TypedDict
 
 import numpy as np
@@ -405,6 +406,8 @@ class MyDictInheritanceBadCase(TypedDict):
         ("dict[str, int]", ("A", "B")),
         ("dict[str, int]", (["A", "B"])),
         ("dict", {"A": str, "B": int}),
+        ("typing.Dict", {"A": str, "B": int}),
+        ("typing.Dict[str, int]", ("A", "B")),
     ],
 )
 def test_extract_fields_valid_annotations_for_inferred_types(return_type_str, fields):
@@ -434,6 +437,8 @@ def test_extract_fields_valid_annotations_for_inferred_types(return_type_str, fi
         ("dict", (["A", "B"])),
         ("dict", (["A"])),
         ("dict", (["A", "B", "C"])),
+        ("typing.Dict", ("A", "B")),
+        ("typing.Dict", (["A", "B"])),
     ],
 )
 def test_extract_fields_invalid_annotations_for_inferred_types(return_type_str, fields):
@@ -483,6 +488,24 @@ def test_extract_fields_transform_on_bare_dict_with_explicit_types():
     assert nodes[3].type == np.ndarray
     assert nodes[3].documentation == "dummy doc"
     assert nodes[3].input_types == {dummy_dict.__name__: (dict, DependencyType.REQUIRED)}
+
+
+def test_extract_fields_transform_on_bare_typing_dict_with_explicit_types():
+    """Tests extract_fields on a function annotated with a bare `typing.Dict` and explicit types."""
+    annotation = function_modifiers.extract_fields({"col_1": int, "col_2": str})
+
+    def dummy_dict() -> typing.Dict:  # noqa: UP006 - bare typing.Dict is what is under test
+        """dummy doc"""
+        return {"col_1": 1, "col_2": "a"}
+
+    annotation.validate(dummy_dict)
+    nodes = list(annotation.transform_node(node.Node.from_fn(dummy_dict), {}, dummy_dict))
+
+    assert [n.name for n in nodes] == ["dummy_dict", "col_1", "col_2"]
+    assert nodes[1].type == int
+    assert nodes[2].type == str
+    assert nodes[1].callable(dummy_dict={"col_1": 1, "col_2": "a"}) == 1
+    assert nodes[2].callable(dummy_dict={"col_1": 1, "col_2": "a"}) == "a"
 
 
 def test_extract_fields_transform_on_generic_dict_with_explicit_types():
