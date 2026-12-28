@@ -18,7 +18,8 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
-#   "flit",
+#   "flit==4.2.0",
+#   "flit_core==4.2.0",
 #   "twine",
 # ]
 # ///

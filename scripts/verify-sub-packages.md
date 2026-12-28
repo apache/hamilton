@@ -86,7 +86,7 @@ backend and frontend. The helper uses the committed npm lockfile, builds
 the frontend, generates its third-party attributions and builds the wheel.
 
 ```bash
-uv run --no-project --with flit --with twine python scripts/apache_release_helper.py \
+uv run --no-project scripts/apache_release_helper.py \
     --rebuild --package ui "$UI_VERSION" "$RC"
 ```
 

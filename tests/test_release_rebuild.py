@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import gzip
 import zipfile
 
 import pytest
@@ -48,9 +49,13 @@ def test_detects_different_members(tmp_path, entries):
         compare(original, rebuilt)
 
 
-def test_sdist_exact_bytes(tmp_path):
+def test_sdist_ignores_only_gzip_encoding(tmp_path):
     a, b = tmp_path / "a.tar.gz", tmp_path / "b.tar.gz"
-    a.write_bytes(b"abc")
-    b.write_bytes(b"abd")
+    data = b"package contents" * 100
+    a.write_bytes(gzip.compress(data, compresslevel=1, mtime=1))
+    b.write_bytes(gzip.compress(data, compresslevel=9, mtime=2))
+    compare(a, b)
+
+    b.write_bytes(gzip.compress(data + b"changed"))
     with pytest.raises(ValueError, match="SHA512"):
         compare(a, b)

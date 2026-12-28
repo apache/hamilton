@@ -18,6 +18,7 @@
 """Rebuild the Python distributions from a trusted, signature-verified ASF archive."""
 
 import argparse
+import gzip
 import hashlib
 import os
 import subprocess
@@ -33,8 +34,9 @@ else:
     from apache_release_helper import PACKAGE_CONFIGS
 
 
-def digest(path: Path) -> str:
-    with path.open("rb") as stream:
+def sdist_digest(path: Path) -> str:
+    """Compare the tar stream independently of gzip headers and compression libraries."""
+    with gzip.open(path, "rb") as stream:
         return hashlib.file_digest(stream, "sha512").hexdigest()
 
 
@@ -55,10 +57,10 @@ def wheel_members(path: Path) -> dict[str, str]:
 
 
 def compare(expected: Path, rebuilt: Path) -> None:
-    """Require byte-identical sdists and identical unpacked wheel files."""
+    """Require identical decompressed tar streams and identical unpacked wheel files."""
     if expected.suffix != ".whl":
-        if digest(expected) != digest(rebuilt):
-            raise ValueError(f"Rebuilt sdist SHA512 differs: {expected.name}")
+        if sdist_digest(expected) != sdist_digest(rebuilt):
+            raise ValueError(f"Rebuilt sdist tar SHA512 differs: {expected.name}")
     else:
         before, after = wheel_members(expected), wheel_members(rebuilt)
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))

@@ -107,6 +107,10 @@ the release tools without creating a root `uv.lock`. Project-mode `uv run`
 or `uv sync` can create that file, which blocks signing and tagging in a
 checkout where the lockfile is untracked.
 
+Flit records its version in the wheel. Keep the Flit and flit_core pins in
+the release group and the inline dependencies of `scripts/apache_release_helper.py`
+in sync so release managers and voters use the same tools.
+
 ## Building a Release
 
 Set these variables for the release you're building:
