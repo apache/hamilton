@@ -2,7 +2,7 @@ name: Unit Tests
 
 on:
   # Pull requests install the committed dependency versions. Scheduled and manual runs
-  # refresh the locks, so the daily run tests `main` against what
+  # refresh the lock, so the daily run tests `main` against what
   # Hamilton's users install, and the notify-slack job reports what broke. The minute is off the
   # hour because GitHub delays or drops scheduled runs at the top of the hour, when most schedules
   # start.
@@ -22,6 +22,7 @@ on:
         - main
     paths:
         - '.github/**'
+        - '.pre-commit-config.yaml'
         - 'examples/**'
         - 'hamilton/**'
         - 'plugin_tests/**'
@@ -39,7 +40,6 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/ci/**'
       - '.github/workflows/hamilton-main.yml'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -74,11 +74,9 @@ jobs:
           with:
             python-version: '3.11'
 
-        - name: Check committed locks and core dependencies
+        - name: Check committed lock and core dependencies
           run: |
             uv lock --check
-            uv lock --check --project .github/ci/polars1
-            uv lock --check --project .github/ci/vaex
             uv sync --no-dev
             uv pip check
 
@@ -183,15 +181,7 @@ jobs:
           if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
           env:
             UV_LOCKED: 0
-          run: |
-            uv lock --upgrade
-            uv lock --upgrade --project .github/ci/polars1
-
-        - name: Resolve the newest Vaex releases
-          if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (matrix.python-version == '3.11' || matrix.python-version == '3.12')
-          env:
-            UV_LOCKED: 0
-          run: uv lock --upgrade --project .github/ci/vaex
+          run: uv lock --upgrade
 
         - name: Test hamilton main package
           run: |
@@ -208,7 +198,8 @@ jobs:
         # tested here. Keep the pin in sync and use `--no-sync` to prevent a reinstall.
         - name: Test integrations with the lowest supported pandera
           run: |
-            uv pip install 'pandera[dask,pandas]==0.27.0'
+            uv pip install --no-deps 'pandera[dask,pandas]==0.27.0'
+            uv pip check
             uv run --no-sync python -c "import pandera; assert pandera.__version__ == '0.27.0', pandera.__version__; print('pandera', pandera.__version__)"
             uv run --no-sync pytest tests/integrations
 
@@ -234,11 +225,12 @@ jobs:
             uv sync --group test
             uv run pytest plugin_tests/h_polars
 
-        # The main test group exercises Polars 2 and newer. This lock keeps the 1.x readers covered.
         - name: Test polars 1.x readers
+          env:
+            UV_PROJECT_ENVIRONMENT: .venv-polars1
           run: |
-            uv run --project .github/ci/polars1 python -c "import polars; assert polars.__version__.startswith('1.'), polars.__version__; print('polars', polars.__version__)"
-            uv run --project .github/ci/polars1 pytest tests/plugins/test_polars_extensions.py tests/plugins/test_polars_lazyframe_extensions.py
+            uv run --no-dev --group test-polars1 python -c "import polars; assert polars.__version__.startswith('1.'), polars.__version__; print('polars', polars.__version__)"
+            uv run --no-dev --group test-polars1 pytest tests/plugins/test_polars_extensions.py tests/plugins/test_polars_lazyframe_extensions.py
 
         - name: Test narwhals
           run: |
@@ -270,7 +262,9 @@ jobs:
         # Vaex's pandas and dask constraints would downgrade those packages in the main tests.
         - name: Test vaex
           if: ${{ matrix.python-version == '3.11' || matrix.python-version == '3.12' }}
-          run: uv run --project .github/ci/vaex pytest plugin_tests/h_vaex
+          env:
+            UV_PROJECT_ENVIRONMENT: .venv-vaex
+          run: uv run --no-dev --group test-vaex pytest plugin_tests/h_vaex
 
   notify-slack:
     name: "Notify Slack"

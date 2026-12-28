@@ -102,6 +102,11 @@ If you prefer, you can instead `source .venv/bin/activate` and omit the `uv run`
 
 ## Building a Release
 
+This branch tracks the root `uv.lock`. When bumping a package version it records,
+run `uv lock` from the repository root with the [CI version of uv](../CONTRIBUTING.md#working-with-the-ci-dependency-lock)
+and commit the updated lock with the version bump. Before signing or tagging,
+run `uv lock --check` and confirm that `git status --short` is empty.
+
 Set these variables for the release you're building:
 
 ```bash
