@@ -446,6 +446,42 @@ def test_hash_numpy_object_array_different_shapes_differ():
     assert fingerprinting.hash_value(a) != fingerprinting.hash_value(a.reshape(2, 2))
 
 
+@pytest.mark.parametrize(
+    ("cells", "other_cells"),
+    [
+        (["a", "x"], ["b", "x"]),
+        (["ab", "c"], ["a", "bc"]),
+        (["", "a"], ["a", ""]),
+        (["1", "x"], [1, "x"]),
+        ([1, "x"], [1.0, "x"]),
+        ([True, "x"], ["True", "x"]),
+        ([1, "x"], [True, "x"]),
+        ([None, "x"], ["None", "x"]),
+        ([0.0, "x"], [-0.0, "x"]),
+        (["é", "x"], ["e", "x"]),
+    ],
+)
+def test_hash_numpy_object_array_different_primitive_cells_differ(cells, other_cells):
+    a = np.array(cells, dtype=object)
+    b = np.array(other_cells, dtype=object)
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(a.copy())
+
+
+@pytest.mark.parametrize("cell", ["short", "long" * 100_000, {"price": 1.0}])
+def test_hash_numpy_object_array_uses_cells_of_all_blocks(cell):
+    a = np.array([f"name {i}" for i in range(2500)] + [cell], dtype=object)
+    b = a.copy()
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(b)
+
+    b[2000] = "other"
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+    b = a.copy()
+    b[-1] = "other"
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
 def test_hash_numpy_object_array_propagates_unhashable_cell():
     a = np.array([object()], dtype=object)
     assert fingerprinting.hash_value(a) == fingerprinting.UNHASHABLE
