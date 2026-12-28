@@ -159,8 +159,44 @@ def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path, monkeyp
     rebuilt = root / PROJECTS[key] / "dist"
     for artifact in (sdist, wheel):
         assert (rebuilt / artifact.name).read_bytes() == artifact.read_bytes()
+    if key == "lsp":
+        # Exercise the voter CLI on a copy of the signed LSP candidate.
+        check_rebuild_cli(shutil.copytree(dist, tmp_path / "candidate"), version)
     assert git("rev-parse", "HEAD") == checkout
     assert not git("status", "--porcelain")
+
+
+def check_rebuild_cli(dist, version):
+    command = [
+        "python",
+        "scripts/verify_rebuild.py",
+        "--package",
+        "lsp",
+        version,
+        "--artifacts-dir",
+        dist,
+    ]
+    sdist = dist / f"apache_hamilton_lsp-{version}.tar.gz"
+    wheel = next(dist.glob("*.whl"))
+    output = subprocess.check_output(command, text=True)
+    for artifact in (sdist, wheel):
+        assert f"Matched {artifact.name}" in output
+
+    extra = "hamilton_lsp/unexpected.py"
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(extra, "unexpected")
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert f"Matched {sdist.name}" in result.stdout
+    assert extra in result.stderr
+
+    # Change the candidate sdist too. Both differences must survive one run.
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.addfile(tarfile.TarInfo("unexpected.py"))
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert sdist.name in result.stderr and "SHA512 differs" in result.stderr
+    assert extra in result.stderr
 
 
 @pytest.fixture(scope="session")

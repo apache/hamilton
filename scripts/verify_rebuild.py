@@ -60,7 +60,7 @@ def compare(expected: Path, rebuilt: Path) -> None:
     """Require identical decompressed tar streams and identical unpacked wheel files."""
     if expected.suffix != ".whl":
         if sdist_digest(expected) != sdist_digest(rebuilt):
-            raise ValueError(f"Rebuilt sdist tar SHA512 differs: {expected.name}")
+            raise ValueError("Rebuilt sdist tar SHA512 differs")
     else:
         before, after = wheel_members(expected), wheel_members(rebuilt)
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
@@ -96,8 +96,14 @@ def verify(package: str, version: str, dist: Path) -> None:
             check=True,
         )
         output = root / config["working_dir"] / "dist"
+        failures = []
         for name in (f"{stem}.tar.gz", f"{stem}-py3-none-any.whl"):
-            compare(dist / name, output / name)
+            try:
+                compare(dist / name, output / name)
+            except (ValueError, OSError, EOFError, zipfile.BadZipFile) as error:
+                failures.append(f"{name}: {error}")
+        if failures:
+            raise ValueError("\n".join(failures))
 
 
 if __name__ == "__main__":
@@ -106,4 +112,7 @@ if __name__ == "__main__":
     parser.add_argument("version")
     parser.add_argument("--artifacts-dir", type=Path, default=Path("dist"))
     args = parser.parse_args()
-    verify(args.package, args.version, args.artifacts_dir.resolve())
+    try:
+        verify(args.package, args.version, args.artifacts_dir.resolve())
+    except ValueError as error:
+        sys.exit(str(error))
