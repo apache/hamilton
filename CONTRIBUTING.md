@@ -53,6 +53,29 @@ the given style files. Basically, you should mimic the styles and patterns in th
 
 In terms of getting setup to develop, we invite you to read our [developer setup guide](developer_setup.md).
 
+## Working with the CI dependency lock
+
+Install the uv version in `UV_VERSION` in [the Unit Tests workflow](.github/workflows/hamilton-main.yml)
+(`uv --version` shows the installed version). Pull request CI uses this version and the committed
+`uv.lock`. Use `uv sync --locked --group test` for the main test environment and
+`uv run --locked prek install` to set up the Git hooks.
+
+After changing dependency metadata, run `uv lock` and `uv lock --check` from the repository
+root. Commit `uv.lock` alongside the change.
+
+The Polars 1.x and Vaex tests share this lock but need separate environments because their
+dependencies conflict with the main test group. For example, on Python 3.12 run
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-polars1 uv run --locked --no-dev --group test-polars1 pytest tests/plugins/test_polars*.py
+UV_PROJECT_ENVIRONMENT=.venv-vaex uv run --locked --no-dev --group test-vaex pytest plugin_tests/h_vaex
+```
+
+To update the CI uv version, change `UV_VERSION`
+and the three platform checksums from the [uv release](https://github.com/astral-sh/uv/releases)
+in the workflow, then refresh and verify the lock with that version. Scheduled and manual
+canary runs use the latest uv and refresh their copies of the lock.
+
 ## Using circleci CLI to run tests locally
 
 1. Install the [circleci CLI](https://circleci.com/docs/2.0/local-cli/).
