@@ -85,6 +85,9 @@ Run this in the verified official source tree, which includes both the
 backend and frontend. The helper uses the committed npm lockfile, builds
 the frontend, generates its third-party attributions and builds the wheel.
 
+The helper uses the archive’s `ui/frontend/.env.local` and ignores `VITE_*`
+and `NODE_ENV` from your shell. You can leave those variables set when voting.
+
 ```bash
 uv run --no-project scripts/apache_release_helper.py \
     --rebuild --package ui "$UI_VERSION" "$RC"

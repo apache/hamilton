@@ -113,6 +113,12 @@ in sync so release managers and voters use the same tools.
 
 ## Building a Release
 
+For UI releases and rebuilds, the helper uses `ui/frontend/.env.local` from
+the Apache source archive. It ignores `VITE_*` and `NODE_ENV` from the release
+manager’s or voter’s shell so local overrides cannot change the bundled UI
+or cause npm to skip build dependencies. Running `npm run build` directly
+still honors local settings.
+
 Set these variables for the release you're building:
 
 ```bash

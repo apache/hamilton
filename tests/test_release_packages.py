@@ -100,7 +100,7 @@ def signing_key():
 
 
 @pytest.mark.parametrize("key", PROJECTS)
-def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
+def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path, monkeypatch):
     project = Path(PROJECTS[key]) / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
     name = "apache-hamilton" if key == "hamilton" else f"apache-hamilton-{key}"
@@ -151,6 +151,10 @@ def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
     with tarfile.open(source) as archive:
         archive.extractall(tmp_path, filter="data")
     root = tmp_path / prefix
+    if key == "ui":
+        # A voter's local frontend settings must not change the release.
+        monkeypatch.setenv("VITE_USE_POSTHOG", "true")
+        monkeypatch.setenv("NODE_ENV", "production")
     run("python", HELPER, "--rebuild", "--package", key, version, "0", cwd=root)
     rebuilt = root / PROJECTS[key] / "dist"
     for artifact in (sdist, wheel):

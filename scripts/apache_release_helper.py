@@ -241,6 +241,10 @@ def _build_distributions(root: Path, config: dict, version: str) -> list[Path]:
     if config["name"] == "apache-hamilton-ui":
         subprocess.run([*flit, "--format", "sdist"], cwd=package, env=env, check=True)
         frontend = root / "ui/frontend"
+        # Use the archived .env.local and keep npm's build dependencies installed.
+        for key in list(env):
+            if key.startswith("VITE_") or key == "NODE_ENV":
+                del env[key]
         for command in (["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "licenses"]):
             subprocess.run(command, cwd=frontend, env=env, check=True)
         _stage_ui_assets(root, package, frontend)
@@ -380,6 +384,13 @@ def generate_email_template(package_name: str, version, rc_num, svn_url):
     version_with_incubating = f"{version}-incubating"
     tag = f"{package_name}-v{version_with_incubating}-RC{rc_num}"
 
+    ui_note = ""
+    if package_name == PACKAGE_CONFIGS["ui"]["name"]:
+        ui_note = (
+            "The release helper uses ui/frontend/.env.local from the source archive.\n"
+            "UI builds and rebuilds ignore VITE_* and NODE_ENV from your shell.\n\n"
+        )
+
     email_content = f"""[VOTE] Release Apache {PROJECT_SHORT_NAME} - {package_name} {version_with_incubating} (release candidate {rc_num})
 
 Hi all,
@@ -407,7 +418,7 @@ https://downloads.apache.org/incubator/{PROJECT_SHORT_NAME}/KEYS
 
 Please download, verify, and test the release candidate.
 
-For testing, please run some of the examples, scripts/qualify.sh has
+{ui_note}For testing, please run some of the examples, scripts/qualify.sh has
 a sampling of them to run.
 
 The vote will run for a minimum of 72 hours.
