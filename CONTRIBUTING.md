@@ -55,4 +55,4 @@ In terms of getting set up to develop, we invite you to read our [developer setu
 
 ## Finding your way around
 
-- [`CONTEXT.md`](CONTEXT.md) is a glossary of the words that mean something specific in Apache Hamilton, such as the three different things called an "adapter". Read it before naming something new.
+Before naming something new, check the [Hamilton glossary](docs/concepts/glossary.rst). For example, it explains the difference between data adapters, lifecycle adapters, and legacy graph adapters.
