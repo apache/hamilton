@@ -21,7 +21,7 @@ under the License.
 
 While the 1:1 mapping of column -> function implementation is powerful, we've implemented a few decorators to promote
 business-logic reuse. The decorators we've defined are as follows
-(source can be found in [function_modifiers](hamilton/function_modifiers.py)):
+(source can be found in [function_modifiers](../hamilton/function_modifiers)):
 
 ## @parameterize
 Expands a single function into n, each of which correspond to a function in which the parameter value is replaced either by:
@@ -457,7 +457,7 @@ works perfectly as well, you just have to utilize different functions in each or
 
 This basically bridges the gap between the flexibility of non-declarative pipelining frameworks with the readability/maintainability of declarative ones.
 
-Let's take a look at a simplified example (in [examples/](examples/reusing_functions/reusable_subdags.py)).
+Let's take a look at a simplified example (in [examples/](../examples/reusing_functions/reusable_subdags.py)).
 
 ```python
 @extract_columns("timestamp", "user_id", "region")  # one of "US", "CA" (canada)

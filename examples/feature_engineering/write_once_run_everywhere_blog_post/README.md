@@ -35,8 +35,8 @@ There are three scripts in this example
 
 Then we have the individual code in components.py, separated into:
 1. [features.py](components/features.py) -- runs the map operations to generate the final features
-2. [joins.py](components/join_operations.py) -- runs the join operations on the way to generating the features
-3. [aggregations.py](components/aggregation_operations.py) -- runs the aggregation operations on the way to generating the features
+2. [joins.py](components/joins.py) -- runs the join operations on the way to generating the features
+3. [aggregations.py](components/aggregations.py) -- runs the aggregation operations on the way to generating the features
 4. [data_loaders.py](components/data_loaders.py) -- loads up data externally
 5. [model.py](components/model.py) -- runs the model on the features
 

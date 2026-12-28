@@ -39,5 +39,5 @@ The directory also include `mock_api.py` which simulates a `resource` in the Dag
 
 ## Going further
 - Learn the basics of Apache Hamilton via the `Concepts/` [documentation section](https://hamilton.apache.org/concepts/node/)
-- Visit [tryhamilton.dev](tryhamilton.dev) for an interactive tutorial in your browser
+- Visit [tryhamilton.dev](https://www.tryhamilton.dev) for an interactive tutorial in your browser
 - Visit the [DAGWorks blog](https://blog.dagworks.io/) for more detailed guides
