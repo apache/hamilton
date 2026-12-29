@@ -21,7 +21,7 @@ import { LanguageClient, LanguageClientOptions, ServerOptions } from "vscode-lan
 export class LSPClientFeature implements vscode.Disposable {
   private client: LanguageClient;
 
-  constructor(context: vscode.ExtensionContext, pythonPath: string) {
+  constructor(context: vscode.ExtensionContext, pythonPath: string, pythonArgs: string[]) {
     const outputChannel = vscode.window.createOutputChannel("Hamilton Language Server", { log: true });
 
     outputChannel.info("Python interpreter:", `"${pythonPath}"`);
@@ -29,7 +29,7 @@ export class LSPClientFeature implements vscode.Disposable {
 
     const serverOptions: ServerOptions = {
       command: pythonPath,
-      args: ["-m", "hamilton_lsp"],
+      args: [...pythonArgs, "-m", "hamilton_lsp"],
       options: { cwd: context.asAbsolutePath("") },
     };
 
