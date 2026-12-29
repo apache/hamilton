@@ -23,6 +23,7 @@ import pyarrow
 import pytest
 
 from hamilton import graph_types
+from hamilton.node import Node, NodeType
 from hamilton.plugins import h_schema
 
 
@@ -73,6 +74,25 @@ def test_schema_no_diff(schema1: pyarrow.Schema):
 
     human_readable_diff = h_schema.human_readable_diff(diff)
     assert human_readable_diff == {}
+
+
+def test_schema_column_positions(schema1: pyarrow.Schema):
+    foo = pyarrow.field("foo", pyarrow.int64(), metadata={"cur": "value"})
+    current = pyarrow.schema([("baz", pyarrow.bool_()), foo, schema1[1]])
+    diff = h_schema.diff_schemas(current, schema1, check_field_metadata=True)
+
+    assert diff["foo"].value["position"] == h_schema.DiffResult(
+        h_schema.Diff.UNEQUAL, {"cur": 1, "ref": 0}
+    )
+    assert h_schema.human_readable_diff(diff) == {
+        "baz": "+",
+        "foo": {
+            "position": {"cur": 1, "ref": 0},
+            "type": {"cur": "int64", "ref": "string"},
+            "metadata": {"cur": "+"},
+        },
+        "bar": {"position": {"cur": 2, "ref": 1}},
+    }
 
 
 def test_schema_added_node(schema1: pyarrow.Schema, schema2: pyarrow.Schema):
@@ -152,6 +172,8 @@ def test_schema_edited_schema_metadata(schema1: pyarrow.Schema, metadata1: dict,
     schema1_with_metadata1 = schema1.with_metadata(metadata1)
     schema1_with_metadata2 = schema1.with_metadata(metadata2)
 
+    assert h_schema.diff_schemas(schema1_with_metadata1, schema1_with_metadata2) == {}
+
     schema_diff = h_schema.diff_schemas(
         schema1_with_metadata1, schema1_with_metadata2, check_schema_metadata=True
     )
@@ -223,8 +245,8 @@ def test_pyarrow_schema_equals_json_schema(schema1: pyarrow.Schema, metadata1: d
     schema1_with_metadata1 = schema1.with_metadata(metadata1)
     expected_json = {
         h_schema.SCHEMA_METADATA_FIELD: {"key": "value1"},
-        "foo": {"name": "foo", "type": "string", "nullable": True, "metadata": {}},
-        "bar": {"name": "bar", "type": "int64", "nullable": True, "metadata": {}},
+        "foo": {"name": "foo", "type": "string", "nullable": True, "metadata": {}, "position": 0},
+        "bar": {"name": "bar", "type": "int64", "nullable": True, "metadata": {}, "position": 1},
     }
 
     schema_json = h_schema.pyarrow_schema_to_json(schema1_with_metadata1)
@@ -316,7 +338,7 @@ def test_schema_validator_after_node_execution(tmp_path):
     }
 
     # set the HamiltonGraph on the state of the adaper
-    adapter = h_schema.SchemaValidator(schema_dir=tmp_path)
+    adapter = h_schema.SchemaValidator(schema_dir=tmp_path, importance="fail")
     adapter.h_graph = h_graph
 
     adapter.run_after_node_execution(node_name=foo.__name__, result=df)
@@ -325,3 +347,82 @@ def test_schema_validator_after_node_execution(tmp_path):
     assert tracked_schema.equals(
         expected_schema.with_metadata(expected_metadata), check_metadata=True
     )
+
+    with pytest.raises(RuntimeError) as exc:
+        adapter.run_after_node_execution(node_name=foo.__name__, result=df[["b", "a"]])
+
+    assert json.loads(str(exc.value)) == {
+        "foo": {
+            "a": {"position": {"cur": 1, "ref": 0}},
+            "b": {"position": {"cur": 0, "ref": 1}},
+        }
+    }
+
+
+@pytest.fixture
+def frame_graph():
+    frame = Node("frame", pd.DataFrame, node_source=NodeType.EXTERNAL)
+    return graph_types.HamiltonGraph([graph_types.HamiltonNode.from_node(frame)])
+
+
+def test_schema_validator_warns_on_shift_and_writes_current_positions(
+    tmp_path, frame_graph, caplog
+):
+    schema_dir = tmp_path / "run" / "schemas"
+    original = pd.DataFrame({"z": [1], "a": [2], "b": [3]})
+    writer = h_schema.SchemaValidator(schema_dir, check=False)
+    writer.run_before_graph_execution(graph=frame_graph, inputs={"frame": original}, overrides=None)
+
+    validator = h_schema.SchemaValidator(schema_dir)
+    validator.run_before_graph_execution(
+        graph=frame_graph, inputs=None, overrides={"frame": original[["z", "b"]]}
+    )
+    validator.run_after_graph_execution()
+
+    assert '"position"' in caplog.text
+    assert h_schema.human_readable_diff(validator.schema_diffs["frame"]) == {
+        "a": "-",
+        "b": {"position": {"cur": 1, "ref": 2}},
+    }
+    saved = json.loads((schema_dir / "schemas.json").read_text())["frame"]
+    assert saved["z"]["position"] == 0
+    assert saved["b"]["position"] == 1
+    assert "a" not in saved
+    assert h_schema.load_schema(schema_dir / "frame.schema").names == ["z", "a", "b"]
+
+
+def test_schema_validator_requires_reference(tmp_path, frame_graph):
+    validator = h_schema.SchemaValidator(tmp_path, must_exist=True)
+    with pytest.raises(FileNotFoundError, match=r"frame\.schema.*must_exist=False"):
+        validator.run_before_graph_execution(
+            graph=frame_graph, inputs={"frame": pd.DataFrame({"a": [1]})}, overrides=None
+        )
+    assert not (tmp_path / "frame.schema").exists()
+
+
+def test_schema_validator_ignores_metadata_by_default(tmp_path, frame_graph):
+    reference = pyarrow.schema([("a", "int64")], metadata={"source": "old"})
+    h_schema.save_schema(tmp_path / "frame.schema", reference)
+    validator = h_schema.SchemaValidator(tmp_path, importance="fail")
+    validator.run_before_graph_execution(
+        graph=frame_graph, inputs={"frame": pd.DataFrame({"a": [1]})}, overrides=None
+    )
+    assert validator.schema_diffs == {}
+
+
+def test_interchange_rejects_unsupported_input():
+    with pytest.raises(NotImplementedError):
+        h_schema._get_arrow_schema(object())
+
+
+def test_interchange_preserves_order_when_copy_required():
+    class CopyRequired:
+        def __dataframe__(self, allow_copy=True):
+            if not allow_copy:
+                raise RuntimeError("copy required")
+            return pyarrow.table({"z": [1], "a": [2]}).__dataframe__()
+
+    frame = CopyRequired()
+    assert h_schema._get_arrow_schema(frame).names == ["z", "a"]
+    with pytest.raises(RuntimeError, match="copy required"):
+        h_schema._get_arrow_schema(frame, allow_copy=False)
