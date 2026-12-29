@@ -250,6 +250,34 @@ The ``DEFAULT`` behavior aims to be easy to use and facilitate iterative develop
     There are other caching behaviors theoretically possible, but these four should cover most cases. Let us know if you have a use case that is not covered.
 
 
+Caching saver results
+~~~~~~~~~~~~~~~~~~~~~
+
+With caching enabled, a saver can return cached metadata without writing again.
+Set ``default_saver_behavior="recompute"`` to run savers on each execution.
+The result store keeps a version for each distinct result. A timestamp or
+write count can change even when the inputs stay the same, so nodes that read
+the metadata run again and the result store can grow.
+
+If an expensive node needs only a stable field, extract it in a separate node.
+For example, given an ``export_orders`` saver that returns Hamilton's file metadata:
+
+.. code-block:: python
+
+    def export_path(export_orders: dict) -> str:
+        return export_orders["file_metadata"]["path"]
+
+    def download_label(export_path: str) -> str:
+        return f"Download {export_path}"
+
+When only the timestamp changes, ``export_path`` runs again and ``download_label``
+can reuse its result. Use this pattern only if the path alone determines the
+result. A node that reads the file may need to run again when its contents change.
+
+If you always want to write and do not need cached saver metadata, use
+``default_saver_behavior="disable"``. Direct consumers run again, but a stable
+``export_path`` still lets ``download_label`` reuse its result.
+
 Setting caching behavior
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

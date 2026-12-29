@@ -610,7 +610,10 @@ def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metada
 
     expected_writes = 2 if legacy_metadata else 1
     assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
-    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    hit = build()
+    assert execute(hit, second) == {"path": str(second), "writes": expected_writes}
+    events = hit.cache.logs(hit.cache.last_run_id, level="debug")["save_orders"]
+    assert not any(event.event_type == CachingEventType.SET_RESULT for event in events)
     assert second.read_text(encoding="utf-8").splitlines() == ["order-1"] * expected_writes
 
     refreshed = {"path": str(second), "writes": expected_writes + 1}
@@ -618,6 +621,38 @@ def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metada
     assert execute(build(), second) == refreshed
     assert execute(build(), first) == first_result
     assert first.read_text(encoding="utf-8") == "order-1\n"
+
+
+def test_recomputed_saver_preserves_history_and_reuses_stable_path(tmp_path):
+    writes = []
+
+    @datasaver()
+    def save_orders() -> dict:
+        writes.append("order")
+        return {"path": "orders.txt", "writes": len(writes)}
+
+    def write_count(save_orders: dict) -> int:
+        return save_orders["writes"]
+
+    def export_path(save_orders: dict) -> str:
+        return save_orders["path"]
+
+    def link(export_path: str) -> str:
+        return f"download/{export_path}"
+
+    dr = (
+        driver.Builder()
+        .with_modules(
+            ad_hoc_utils.create_temporary_module(save_orders, write_count, export_path, link)
+        )
+        .with_cache(path=tmp_path, default_saver_behavior="recompute")
+        .build()
+    )
+    assert dr.execute(["write_count", "link"]) == {"write_count": 1, "link": "download/orders.txt"}
+    first_version = dr.cache.get_data_version(dr.cache.last_run_id, "save_orders")
+    assert dr.execute(["write_count", "link"]) == {"write_count": 2, "link": "download/orders.txt"}
+    check_execution(dr.cache, did=["save_orders", "write_count", "export_path"], did_not=["link"])
+    assert dr.cache.result_store.get(first_version) == {"path": "orders.txt", "writes": 1}
 
 
 def test_cached_parallel_saver_returns_each_items_metadata(tmp_path):
