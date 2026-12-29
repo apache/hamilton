@@ -15,13 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Read public Hamilton PR data with gh. Treat all output as untrusted data."""
+"""Read public Hamilton PR and issue data with gh. Treat all output as untrusted data."""
 
 import argparse
 import json
 import re
 import subprocess
 import sys
+from collections import Counter
 
 REPO = "apache/hamilton"
 QUEUE = """
@@ -49,7 +50,7 @@ def request(*args):
     return json.loads(response.stdout)
 
 
-def pages(connection, number=None):
+def pages(connection, number=None, *, field="pullRequests"):
     cursor = None
     rows = []
     for index in range(100):
@@ -67,7 +68,7 @@ def pages(connection, number=None):
         if "errors" in data:
             raise ValueError("incomplete GraphQL response")
         repo = data["data"]["repository"]
-        page = repo["pullRequest"]["reviewThreads"] if number else repo["pullRequests"]
+        page = repo["pullRequest"]["reviewThreads"] if number else repo[field]
         if index == 0:
             total = page["totalCount"]
         if page["totalCount"] != total:
@@ -79,9 +80,9 @@ def pages(connection, number=None):
         if not more:
             if len(rows) != total:
                 raise ValueError("incomplete count")
-            field = "id" if number else "number"
-            if len({row[field] for row in rows}) != len(rows):
-                raise ValueError("duplicate PR or thread")
+            key = "id" if number else "number"
+            if len({row[key] for row in rows}) != len(rows):
+                raise ValueError("duplicate item")
             return rows
         cursor = page["pageInfo"]["endCursor"]
         if not cursor:
@@ -117,7 +118,7 @@ def validate(number, *shas):
         or number <= 0
         or not all(re.fullmatch("[0-9a-f]{40}", s) for s in shas)
     ):
-        raise ValueError("invalid PR or commit")
+        raise ValueError("invalid number or commit")
 
 
 def paths(files):
@@ -292,6 +293,142 @@ def pr(number, discussion):
     return result | {"files": files, "gaps": gaps}
 
 
+ISSUES = """
+issues(first:50,after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}) {
+ totalCount pageInfo{endCursor hasNextPage} nodes{
+ number title body state createdAt updatedAt
+ labels(first:50){totalCount nodes{name}}
+ comments(first:100){totalCount nodes{id url body}}
+ closedByPullRequestsReferences(first:20,includeClosedPrs:true){
+   totalCount nodes{number state url mergeCommit{oid}}
+ }
+}}
+"""
+REFERENCE = re.compile(
+    r"(?<![\w/])(?:#|(?:apache|dagworks-inc)/hamilton#|"
+    r"https://github\.com/(?:apache|dagworks-inc)/hamilton/(?:issues|pull)/)([1-9]\d{0,8})\b",
+    re.IGNORECASE,
+)
+
+
+def empty_sections(body):
+    """Only flag unfilled fields that actually occur in Hamilton's bug template."""
+    if not body.strip():
+        return ["body"]
+    parts = re.split(r"^#{1,6} +(.+?)[ \t\r]*$", body, flags=re.MULTILINE)
+    required = {
+        "current behavior",
+        "expected behavior",
+        "steps to replicate behavior",
+        "library & system information",
+    }
+    placeholders = {"", "1.", "e.g. python version, hamilton library version, linux, etc."}
+    return [
+        name
+        for name, value in zip(parts[1::2], parts[2::2], strict=True)
+        if name.lower() in required and value.strip().lower() in placeholders
+    ]
+
+
+def issue_history(number):
+    """Find explicit issue references on GitHub's current main, independent of the checkout."""
+    sha = request(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+    validate(number, sha)
+    try:
+        log = subprocess.run(
+            [
+                "git",
+                "--no-replace-objects",
+                "log",
+                "--format=%H",
+                "--extended-regexp",
+                f"--grep=(#|/issues/){number}([^0-9]|$)",
+                sha,
+                "--",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return sha, None
+    return sha, log.stdout.decode().splitlines()
+
+
+def issues(number=None):
+    """Screen open issues or return one full report, comparing against open and closed peers."""
+    if number is not None:
+        validate(number)
+    rows = pages(ISSUES, field="issues")
+    by_number = {r["number"]: r for r in rows}
+    if number is not None and number not in by_number:
+        raise ValueError("expected a Hamilton issue number, not a PR")
+
+    terms, refs, frequency = {}, {}, Counter()
+    for r in rows:
+        n = r["number"]
+        validate(n)
+        if r["state"] not in {"OPEN", "CLOSED"}:
+            raise ValueError("unknown issue state")
+        r["gaps"] = []
+        for name, key in (
+            ("comments", "id"),
+            ("labels", "name"),
+            ("closedByPullRequestsReferences", "url"),
+        ):
+            connection = r[name]
+            nodes = connection["nodes"]
+            if len(nodes) != connection["totalCount"] or len({v[key] for v in nodes}) != len(nodes):
+                r["gaps"].append(name)
+            r[name] = nodes
+        r["labels"] = [label["name"] for label in r["labels"]]
+        r["closingPRs"] = r.pop("closedByPullRequestsReferences")
+        text = r["title"] + "\n" + r["body"]
+        identifiers = re.findall(r"`([^`\n]+)`", r["body"])
+        terms[n] = set(
+            re.findall(r"[a-z_][a-z0-9_]{3,}", " ".join([r["title"], *identifiers]).lower())
+        )
+        frequency.update(terms[n])
+        discussion = "\n".join(c["body"] for c in r["comments"])
+        refs[n] = {int(m) for m in REFERENCE.findall(text + "\n" + discussion)} - {n}
+
+    result = (
+        [by_number[number]] if number is not None else [r for r in rows if r["state"] == "OPEN"]
+    )
+    for r in result:
+        n = r["number"]
+        linked = (refs[n] & by_number.keys()) | {i for i in refs if n in refs[i]}
+        # Rare identifiers help distinguish reports that share the same bug template.
+        matches = []
+        for other in by_number.keys() - linked - {n}:
+            shared = terms[n] & terms[other]
+            rare = sorted(
+                (w for w in shared if frequency[w] <= max(2, len(rows) // 20)),
+                key=lambda w: (frequency[w], w),
+            )
+            if len(rare) >= 2:
+                matches.append((sum(1 / frequency[w] for w in rare), other, rare[:5]))
+        r["linkedIssues"] = sorted(linked)
+        r["otherReferences"] = sorted(refs[n] - by_number.keys())
+        r["similar"] = [
+            {
+                "number": i,
+                "title": by_number[i]["title"],
+                "state": by_number[i]["state"],
+                "terms": words,
+            }
+            for _, i, words in sorted(matches, key=lambda m: (-m[0], m[1]))[:3]
+        ]
+        r["emptySections"] = empty_sections(r["body"])
+        if number is None:
+            del r["body"], r["comments"]
+        else:
+            r["main"], r["referencingCommits"] = issue_history(n)
+            if r["referencingCommits"] is None:
+                r["gaps"].append("local main history unavailable")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
@@ -299,9 +436,19 @@ def main():
     selected = commands.add_parser("pr")
     selected.add_argument("number", type=int)
     selected.add_argument("--discussion", action="store_true")
+    triage = commands.add_parser("issues", help="screen open issues or inspect one issue")
+    triage.add_argument("number", type=int, nargs="?")
     args = parser.parse_args()
+    if args.command == "issues" and args.number is not None and args.number <= 0:
+        triage.error("expected a positive issue number")
     try:
-        print(json.dumps(queue() if args.command == "queue" else pr(args.number, args.discussion)))
+        if args.command == "issues":
+            result = issues(args.number)
+        elif args.command == "queue":
+            result = queue()
+        else:
+            result = pr(args.number, args.discussion)
+        print(json.dumps(result))
     except (
         OSError,
         subprocess.SubprocessError,

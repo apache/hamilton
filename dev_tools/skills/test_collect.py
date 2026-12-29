@@ -45,7 +45,7 @@ def replay(monkeypatch, *responses):
     return calls
 
 
-def page(rows, count, more=False, threads=False):
+def page(rows, count, more=False, threads=False, field="pullRequests"):
     result = {
         "nodes": rows,
         "totalCount": count,
@@ -53,9 +53,7 @@ def page(rows, count, more=False, threads=False):
     }
     return {
         "data": {
-            "repository": {"pullRequest": {"reviewThreads": result}}
-            if threads
-            else {"pullRequests": result}
+            "repository": {"pullRequest": {"reviewThreads": result}} if threads else {field: result}
         }
     }
 
@@ -335,6 +333,96 @@ def test_bad_pr(monkeypatch):
         with pytest.raises(ValueError, match=message):
             collect.pr(1751, False)
     assert collect.pr(1751, False)["gaps"] == ["file count"]
+
+
+def issue(number, title, body="", state="OPEN"):
+    return {
+        "number": number,
+        "state": state,
+        "title": title,
+        "body": body,
+        "labels": {"totalCount": 0, "nodes": []},
+        "comments": {"totalCount": 0, "nodes": []},
+        "closedByPullRequestsReferences": {"totalCount": 0, "nodes": []},
+    }
+
+
+def test_issue_queue(monkeypatch, capsys):
+    target = issue(3, "WidgetLoader crashes", "See #3, #10 and other/project#88")
+    target["closedByPullRequestsReferences"] = {
+        "totalCount": 1,
+        "nodes": [
+            {"number": 10, "state": "OPEN", "url": "https://github.com/apache/hamilton/pull/10"}
+        ],
+    }
+    older = issue(1, "Old report", state="CLOSED")
+    older["comments"] = {"totalCount": 1, "nodes": [{"id": "c", "body": "Rolls up into #3"}]}
+    peer = issue(2, "WidgetLoader crashes", state="CLOSED")
+    calls = replay(
+        monkeypatch, page([older, peer], 3, True, field="issues"), page([target], 3, field="issues")
+    )
+    monkeypatch.setattr(sys, "argv", ["collect", "issues"])
+    collect.main()
+    (report,) = json.loads(capsys.readouterr().out)
+    assert "issues(" in calls[0][2] and calls[1][-1] == "cursor=next"
+    assert report["linkedIssues"] == [1]
+    assert report["otherReferences"] == [10]
+    assert report["closingPRs"][0]["state"] == "OPEN"
+    assert report["similar"] == [
+        {
+            "number": 2,
+            "title": peer["title"],
+            "state": "CLOSED",
+            "terms": ["crashes", "widgetloader"],
+        }
+    ]
+    assert "comments" not in report and "body" not in report
+
+
+def test_individual_issue(monkeypatch):
+    row = issue(4, "Bug", "## Steps to replicate behavior\r\n1.\r\n# Expected behavior\r\nRuns")
+    comment = {
+        "id": "1",
+        "body": "Steps here. See https://github.com/DAGWorks-Inc/hamilton/issues/5",
+    }
+    row["comments"] = {"totalCount": 1, "nodes": [comment]}
+    replay(monkeypatch, page([row, issue(5, "Related")], 2, field="issues"))
+    monkeypatch.setattr(collect, "issue_history", lambda n: (HEAD, [SHA]))
+    (report,) = collect.issues(4)
+    assert report["emptySections"] == ["Steps to replicate behavior"]
+    assert report["comments"] == [comment] and report["linkedIssues"] == [5]
+    assert report["main"] == HEAD and report["referencingCommits"] == [SHA]
+    assert not report["gaps"]
+
+
+def test_issue_history_uses_verified_main(monkeypatch):
+    monkeypatch.setattr(collect, "request", lambda path: {"object": {"sha": HEAD}})
+
+    def git(cmd, **kwargs):
+        assert cmd[0] == "git" and cmd[-2:] == [HEAD, "--"]
+        assert "--grep=(#|/issues/)42([^0-9]|$)" in cmd
+        return SimpleNamespace(stdout=f"{SHA}\n".encode())
+
+    monkeypatch.setattr(subprocess, "run", git)
+    assert collect.issue_history(42) == (HEAD, [SHA])
+    monkeypatch.setattr(collect, "request", lambda path: {"object": {"sha": "--all"}})
+    with pytest.raises(ValueError):
+        collect.issue_history(42)
+
+
+def test_issue_gaps_and_wrong_selector(monkeypatch):
+    row = issue(7, "Free form question", "Is this supported?")
+    row["comments"]["totalCount"] = 101
+    row["labels"] = {"totalCount": 2, "nodes": [{"name": "bug"}] * 2}
+    replay(monkeypatch, page([row], 1, field="issues"), page([], 0, field="issues"))
+    monkeypatch.setattr(collect, "issue_history", lambda n: (SHA, None))
+    (report,) = collect.issues(7)
+    assert report["gaps"] == ["comments", "labels", "local main history unavailable"]
+    assert report["emptySections"] == []
+    with pytest.raises(ValueError, match="issue number"):
+        collect.issues(99)
+    with pytest.raises(ValueError):
+        collect.issues(-1)
 
 
 def test_cli(monkeypatch, capsys):

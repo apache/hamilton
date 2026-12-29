@@ -25,9 +25,10 @@ ask your agent to follow it from the repository root. No plugin install is requi
 
 - [author-hamilton](.agents/skills/author-hamilton/SKILL.md) — plan or implement a repository change.
 - [review-hamilton](.agents/skills/review-hamilton/SKILL.md) — rank open PRs, inspect CI safety, review a PR or learn from resolved feedback.
+- [triage-hamilton](.agents/skills/triage-hamilton/SKILL.md) — check an issue for duplicates, existing fixes and missing details.
 
 Codex and Copilot discover the skills in `.agents/skills/`. Claude Code exposes
-`/author-hamilton` and `/review-hamilton` through Markdown links in `.claude/skills/`.
+`/author-hamilton`, `/review-hamilton` and `/triage-hamilton` through Markdown links in `.claude/skills/`.
 Edit the shared instructions in `.agents/skills/`. No symlinks are required.
 
 Try `author-hamilton plan <change>` for a design or `author-hamilton self-review`
@@ -36,6 +37,10 @@ The skill checks earlier feedback against the current code and offers to create
 a pending GitHub review. Ask for `review-hamilton <PR> and create a pending review`
 to save the draft on GitHub directly. You control submission.
 For CI safety alone, use `review-hamilton ci-only <PR>`.
+
+Use `triage-hamilton <issue>` for a local recommendation or `triage-hamilton queue`
+to screen open issues. This read-only skill is temporary until Hamilton adopts
+Apache Magpie's issue workflows.
 
 Read-only GitHub access is enough to inspect a PR. The optional collector uses
 the project's Python environment and authenticated `gh`. Graphify and Griffe
