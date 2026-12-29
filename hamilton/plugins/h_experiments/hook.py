@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from hamilton import graph_types, lifecycle
+from hamilton.io.default_data_loaders import InMemoryResult
 from hamilton.io.utils import get_path_from_metadata
 from hamilton.plugins.h_experiments.cache import JsonCache
 
@@ -118,6 +119,8 @@ class ExperimentTracker(
     lifecycle.GraphExecutionHook,
     lifecycle.GraphConstructionHook,
 ):
+    """Track serial runs. Saver hooks change the process-wide working directory."""
+
     def __init__(self, experiment_name: str, base_directory: str = "./experiments"):
         validate_string_input(experiment_name)
 
@@ -196,6 +199,8 @@ class ExperimentTracker(
             return
 
         try:
+            if node_tags.get("hamilton.data_saver.classname") == InMemoryResult.__qualname__:
+                return
             if not success or not isinstance(result, Mapping):
                 return
             path = get_path_from_metadata(result)

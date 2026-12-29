@@ -70,24 +70,33 @@ def test_experiment_tracker_records_only_file_artifacts(tmp_path, monkeypatch):
     def missing_path() -> dict:
         return {"file_metadata": {}}
 
+    def preview_data() -> dict:
+        return {"path": "preview-only.txt"}
+
     def orders() -> str:
         return "order-1"
+
+    def caller_directory(missing_path: dict) -> str:
+        return str(Path.cwd())
 
     tracker = ExperimentTracker("orders", base_directory=str(tmp_path))
     monkeypatch.chdir(tmp_path)
     dr = (
         driver.Builder()
-        .with_modules(create_temporary_module(missing_path, orders))
+        .with_modules(create_temporary_module(missing_path, orders, preview_data, caller_directory))
         .with_materializers(
             to.memory(id="preview", dependencies=["orders"]),
+            to.memory(id="mapping", dependencies=["preview_data"]),
             to.file(id="file_export", dependencies=["orders"], path="orders.txt"),
         )
         .with_adapters(tracker)
         .build()
     )
 
-    results = dr.execute(["missing_path", "preview", "file_export"])
+    results = dr.execute(["missing_path", "preview", "mapping", "file_export", "caller_directory"])
 
+    assert results["caller_directory"] == str(tmp_path)
+    assert results["mapping"] == {"path": "preview-only.txt"}
     assert results["preview"] == "order-1"
     assert results["missing_path"] == {"file_metadata": {}}
     assert Path.cwd() == tmp_path

@@ -25,6 +25,7 @@ import mlflow
 import mlflow.data
 
 from hamilton import graph_types
+from hamilton.io.default_data_loaders import InMemoryResult
 from hamilton.io.utils import get_path_from_metadata
 from hamilton.lifecycle import GraphConstructionHook, GraphExecutionHook, NodeExecutionHook
 
@@ -199,6 +200,8 @@ class MLFlowTracker(
         # log DataSavers as artifacts
         # TODO refactor if/else as `handle_materializers()`
         if node_tags.get("hamilton.data_saver") is True:
+            if node_tags.get("hamilton.data_saver.classname") == InMemoryResult.__qualname__:
+                return
             if not isinstance(result, Mapping):
                 return
             # don't log mlflow materializers as artifact since they already create models

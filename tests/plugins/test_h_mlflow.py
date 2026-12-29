@@ -96,6 +96,9 @@ def test_mlflow_tracker_logs_only_file_artifacts(mock_mlflow, tmp_path):
     def missing_path() -> dict:
         return {"file_metadata": {}}
 
+    def preview_data() -> dict:
+        return {"path": "preview-only.txt"}
+
     def orders() -> str:
         return "order-1"
 
@@ -103,17 +106,19 @@ def test_mlflow_tracker_logs_only_file_artifacts(mock_mlflow, tmp_path):
     tracker = MLFlowTracker()
     dr = (
         driver.Builder()
-        .with_modules(create_temporary_module(missing_path, orders))
+        .with_modules(create_temporary_module(missing_path, orders, preview_data))
         .with_materializers(
             to.memory(id="preview", dependencies=["orders"]),
+            to.memory(id="mapping", dependencies=["preview_data"]),
             to.file(id="file_export", dependencies=["orders"], path=path),
         )
         .with_adapters(tracker)
         .build()
     )
 
-    results = dr.execute(["missing_path", "preview", "file_export"])
+    results = dr.execute(["missing_path", "preview", "mapping", "file_export"])
 
+    assert results["mapping"] == {"path": "preview-only.txt"}
     assert results["preview"] == "order-1"
     assert results["missing_path"] == {"file_metadata": {}}
     tracker.client.log_artifact.assert_called_once_with(tracker.run_id, path, "file_export")
