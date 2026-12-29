@@ -206,7 +206,7 @@ s=d.getElementsByTagName('script')[0];
           <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
         </button>
       </div>
-      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
         <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
       </label>
     </div>
@@ -519,7 +519,7 @@ s=d.getElementsByTagName('script')[0];
               <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
             </button>
           </div>
-          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
             <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
           </label>
         </div>
@@ -539,13 +539,16 @@ s=d.getElementsByTagName('script')[0];
 <tr class="row-odd"><td><p>Node |
 Hamilton node |
 Transform</p></td>
-<td><p>A single step in the dataflow DAG representing a computation – usually 1:1 with functions but decorators break that pattern – in which case multiple transforms trace back to a single function. See <a class="reference internal" href="../node/"><span class="doc">Functions, nodes &amp; dataflow</span></a>.</p></td>
+<td><p>A single step in the dataflow DAG. An external node gets its value from config or inputs.
+See <a class="reference internal" href="../node/"><span class="doc">Functions, nodes &amp; dataflow</span></a>.</p></td>
 </tr>
 <tr class="row-even"><td><p>Function |
 Python function |
 Hamilton function |
 Node definition</p></td>
-<td><p>A Python function written by a user to create a single node (in the standard case) or many (using function modifiers). See <a class="reference internal" href="../node/"><span class="doc">Functions, nodes &amp; dataflow</span></a>.</p></td>
+<td><p>By default, a Python function defines one node. Its name gives the node its name and its
+parameters identify its dependencies. Function modifiers can exclude the function from
+the graph, rename the node, or generate multiple nodes. See <a class="reference internal" href="../node/"><span class="doc">Functions, nodes &amp; dataflow</span></a>.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Module |
 Python module</p></td>
@@ -561,15 +564,71 @@ driver code</p></td>
 <td><p>The piece of code where you create the Driver and execute the dataflow to get results.</p></td>
 </tr>
 <tr class="row-even"><td><p>Config</p></td>
-<td><p>Data that dictates the way the DAG is constructed. See <a class="reference internal" href="../driver/"><span class="doc">Driver</span></a>.</p></td>
+<td><p>Values you supply when building the driver. They can shape the DAG and supply values
+for external nodes across runs. See <a class="reference internal" href="../driver/"><span class="doc">Driver</span></a>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Function modifiers |
-Decorators</p></td>
-<td><p>A function that modifies how your Hamilton function is compiled into a Hamilton node. See <a class="reference internal" href="../function-modifiers/"><span class="doc">Function modifiers</span></a>.</p></td>
+<tr class="row-odd"><td><p>Inputs</p></td>
+<td><p>Values you supply for external nodes for one run. Hamilton raises a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>
+if a key appears in both <code class="docutils literal notranslate"><span class="pre">config</span></code> and <code class="docutils literal notranslate"><span class="pre">inputs</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p>Overrides</p></td>
+<td><p>Values you supply in place of computed results for one run. Hamilton skips the
+computation of each overridden node.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Function modifier</p></td>
+<td><p>A Python decorator that tells Hamilton how to build nodes from a function.
+For example, <code class="docutils literal notranslate"><span class="pre">&#64;config.when</span></code> selects a function based on config and <code class="docutils literal notranslate"><span class="pre">&#64;parameterize</span></code>
+creates multiple nodes. You can still call the original function directly.
+See <a class="reference internal" href="../function-modifiers/"><span class="doc">Function modifiers</span></a>.</p></td>
+</tr>
+<tr class="row-even"><td><p>Adapter</p></td>
+<td><p>A <strong>data adapter</strong> is a <code class="docutils literal notranslate"><span class="pre">DataLoader</span></code> or <code class="docutils literal notranslate"><span class="pre">DataSaver</span></code> class registered by name.
+A <strong>lifecycle adapter</strong> implements hooks, methods, or validators and can be passed
+to <code class="docutils literal notranslate"><span class="pre">Builder.with_adapters()</span></code>. A <strong>legacy graph adapter</strong> subclasses <code class="docutils literal notranslate"><span class="pre">HamiltonGraphAdapter</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Result builder</p></td>
+<td><p>Combines the requested outputs into the return value of <code class="docutils literal notranslate"><span class="pre">execute()</span></code>. By default,
+<code class="docutils literal notranslate"><span class="pre">driver.Builder</span></code> installs no result builder, so you get a dictionary, as with <code class="docutils literal notranslate"><span class="pre">DictResult</span></code>.
+The legacy <code class="docutils literal notranslate"><span class="pre">Driver(config,</span> <span class="pre">module)</span></code> uses <code class="docutils literal notranslate"><span class="pre">PandasDataFrameResult</span></code> by default.</p></td>
+</tr>
+<tr class="row-even"><td><p>Materializer</p></td>
+<td><p>Use <code class="docutils literal notranslate"><span class="pre">from_</span></code> and <code class="docutils literal notranslate"><span class="pre">to</span></code> with <code class="docutils literal notranslate"><span class="pre">Driver.materialize()</span></code> to load and save data. Like
+<code class="docutils literal notranslate"><span class="pre">&#64;load_from</span></code> and <code class="docutils literal notranslate"><span class="pre">&#64;save_to</span></code>, these select a registered data adapter by name and type.
+See <a class="reference internal" href="../materialization/"><span class="doc">Materialization</span></a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Data loader and saver decorators</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&#64;dataloader</span></code> and <code class="docutils literal notranslate"><span class="pre">&#64;datasaver</span></code> use your functions directly, without the registry.
+A loader returns the data and read metadata. A saver returns write metadata.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<section id="for-contributors">
+<h2>For contributors<a class="headerlink" href="#for-contributors" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<tbody>
+<tr class="row-odd"><td><p>Modifier phases</p></td>
+<td><p>In <code class="docutils literal notranslate"><span class="pre">hamilton/function_modifiers/base.py</span></code>, <code class="docutils literal notranslate"><span class="pre">resolve_nodes()</span></code> applies resolvers,
+creators, injectors, expanders, transformers, and decorators in that order.
+<code class="docutils literal notranslate"><span class="pre">NodeDecorator</span></code> is the base class for the final phase. For example, <code class="docutils literal notranslate"><span class="pre">&#64;tag</span></code>
+adds metadata to nodes in this phase.</p></td>
+</tr>
+<tr class="row-even"><td><p>Hooks, methods, and validators</p></td>
+<td><p>Multiple <strong>hooks</strong> can observe or augment the same lifecycle event. A <strong>method</strong>
+replaces one step of execution. Only one adapter can implement each method,
+counting synchronous and asynchronous implementations separately.
+<strong>Validators</strong> check nodes or the graph when the driver builds it.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Extensions and plugin modules</p></td>
+<td><p>Both live in <code class="docutils literal notranslate"><span class="pre">hamilton/plugins/</span></code>. By default, the registry in <code class="docutils literal notranslate"><span class="pre">hamilton/registry.py</span></code>
+loads <code class="docutils literal notranslate"><span class="pre">&lt;lib&gt;_extensions.py</span></code> modules to register types and data adapters.
+Users import <code class="docutils literal notranslate"><span class="pre">h_&lt;lib&gt;.py</span></code> modules explicitly for adapters and helpers.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
 </section>
 
         </article>
@@ -628,8 +687,27 @@ Decorators</p></td>
         
       </footer>
     </div>
-    <aside class="toc-drawer no-toc">
+    <aside class="toc-drawer">
       
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Glossary</a><ul>
+<li><a class="reference internal" href="#for-contributors">For contributors</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
       
       
     </aside>
