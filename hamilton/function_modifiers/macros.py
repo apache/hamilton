@@ -1599,7 +1599,7 @@ class mutate:
 
         return remote_applicable_builder
 
-    def __call__(self, mutating_fn: Callable):
+    def __call__(self, mutating_fn: base._F) -> base._F:
         """Adds to an existing pipe_output or creates a new pipe_output.
 
         This is a new type of decorator that builds ``pipe_output`` for multiple nodes in the DAG. It does
