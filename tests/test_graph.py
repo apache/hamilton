@@ -1325,7 +1325,7 @@ def input_grouping_driver():
     return driver.Builder().with_modules(module).build()
 
 
-@pytest.mark.parametrize("group_inputs", [True, False])
+@pytest.mark.parametrize("group_inputs", [True, False, None])
 @pytest.mark.parametrize("deduplicate_inputs", [True, False])
 @pytest.mark.parametrize(
     "visualization",
@@ -1338,10 +1338,11 @@ def test_visualization_input_grouping(
 
     dr = input_grouping_driver
     options = {
-        "group_inputs": group_inputs,
         "deduplicate_inputs": deduplicate_inputs,
         "show_legend": False,
     }
+    if group_inputs is not None:
+        options["group_inputs"] = group_inputs
     inputs = {"a": 1, "b": 2}
     visualizations = {
         "all": lambda: dr.display_all_functions(**options),
@@ -1368,8 +1369,9 @@ def test_visualization_input_grouping(
         for line in dot.body
         if 'style="filled,dashed"' in line
     }
+    grouped = group_inputs is not False
     expected_count = (
-        (3 if deduplicate_inputs else 4) if group_inputs else (2 if deduplicate_inputs else 6)
+        (3 if deduplicate_inputs else 4) if grouped else (2 if deduplicate_inputs else 6)
     )
     assert len(input_labels) == expected_count
     input_edges = set()
@@ -1386,22 +1388,69 @@ def test_visualization_input_grouping(
     }
     expected_edges = set()
     for name, deps in dependencies.items():
-        groups = [deps] if group_inputs else [{dep} for dep in deps]
+        groups = [deps] if grouped else [{dep} for dep in deps]
         expected_edges.update((frozenset(group), name) for group in groups)
     assert input_edges == expected_edges
 
+    options["hide_inputs"] = True
+    hidden = visualizations[visualization]()
+    assert not any('style="filled,dashed"' in line for line in hidden.body)
+    assert any("a_plus_b -> everything" in line for line in hidden.body)
 
-@pytest.mark.parametrize("group_inputs", [True, False])
+
 @pytest.mark.parametrize("deduplicate_inputs", [True, False])
-def test_visualization_hides_inputs(input_grouping_driver, group_inputs, deduplicate_inputs):
-    dot = input_grouping_driver.display_all_functions(
-        hide_inputs=True,
+@pytest.mark.parametrize("group_inputs", [True, False])
+def test_input_box_ids_do_not_collide_with_materializers(
+    input_grouping_driver, group_inputs, deduplicate_inputs
+):
+    from hamilton.io.materialization import to
+
+    saver_id = "_a_plus_b_inputs" + ("" if group_inputs else "_0")
+    dot = input_grouping_driver.visualize_materialization(
+        to.json(
+            id=saver_id,
+            dependencies=["a_plus_b"],
+            combine=base.DictResult(),
+            path="unused.json",
+        ),
+        inputs={"a": 1, "b": 2},
         group_inputs=group_inputs,
         deduplicate_inputs=deduplicate_inputs,
         show_legend=False,
     )
-    assert not any('style="filled,dashed"' in line for line in dot.body)
-    assert any("a_plus_b -> everything" in line for line in dot.body)
+    input_ids = {
+        line.strip().split(" ", 1)[0] for line in dot.body if 'style="filled,dashed"' in line
+    }
+    assert input_ids
+    assert saver_id not in input_ids
+    assert not any(line.strip().startswith(saver_id + " -> ") for line in dot.body)
+    assert any(line.strip().endswith(" -> " + saver_id) for line in dot.body)
+
+
+@pytest.mark.parametrize("deduplicate_inputs", [True, False])
+def test_input_box_ids_do_not_collide_with_config_or_nodes(
+    input_grouping_driver, deduplicate_inputs
+):
+    nodes = set(input_grouping_driver.graph.nodes.values())
+    nodes.add(node.Node("_a_plus_b_inputs_0", int, callabl=lambda: 1))
+    dot = graph.create_graphviz_graph(
+        nodes,
+        "Dependency Graph",
+        graphviz_kwargs={},
+        node_modifiers={},
+        strictly_display_only_nodes_passed_in=False,
+        group_inputs=False,
+        deduplicate_inputs=deduplicate_inputs,
+        show_legend=False,
+        config={"_a_plus_b_inputs_0_1": 7},
+    )
+    input_ids = {
+        line.strip().split(" ", 1)[0] for line in dot.body if 'style="filled,dashed"' in line
+    }
+    assert input_ids
+    assert input_ids.isdisjoint({"_a_plus_b_inputs_0", "_a_plus_b_inputs_0_1"})
+    assert any(line.strip().startswith("_a_plus_b_inputs_0 ") for line in dot.body)
+    assert any(line.strip().startswith("_a_plus_b_inputs_0_1 ") for line in dot.body)
 
 
 def test_ungrouped_inputs_respect_strict_path(input_grouping_driver):

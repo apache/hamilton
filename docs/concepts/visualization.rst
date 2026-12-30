@@ -176,8 +176,21 @@ need it:
 
 .. code-block:: python
 
-    dr.visualize_execution(
-        ["everything"],
+    from hamilton import ad_hoc_utils, driver
+
+    def a_plus_b(a: int, b: int) -> int:
+        return a + b
+
+    def a_times_2(a: int) -> int:
+        return a * 2
+
+    def b_times_2(b: int) -> int:
+        return b * 2
+
+    module = ad_hoc_utils.create_temporary_module(a_plus_b, a_times_2, b_times_2)
+    example = driver.Builder().with_modules(module).build()
+    example.visualize_execution(
+        ["a_plus_b", "a_times_2", "b_times_2"],
         inputs={"a": 1, "b": 2},
         group_inputs=False,
         deduplicate_inputs=True,

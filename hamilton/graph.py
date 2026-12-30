@@ -658,6 +658,11 @@ def create_graphviz_graph(
 
     # create edges
     input_sets = dict()
+    # Input boxes share Graphviz's namespace with nodes, config and legends.
+    occupied_ids = {n.name for n in nodes} | set(config)
+    occupied_ids.update(d.name for n in nodes for d in n.dependencies)
+    occupied_ids.update(seen_node_types)
+    occupied_ids.update(name for _, name in extra_legend_nodes)
     for n in nodes:
         to_modifiers = node_modifiers.get(n.name, set())
 
@@ -705,6 +710,13 @@ def create_graphviz_graph(
                     existing_input_name = input_sets[input_group]
                     digraph.edge(existing_input_name, n.name)
                     continue
+
+                candidate = input_node_name
+                suffix = 1
+                while input_node_name in occupied_ids:
+                    input_node_name = f"{candidate}_{suffix}"
+                    suffix += 1
+                occupied_ids.add(input_node_name)
 
                 # allow duplicate input nodes by never storing keys
                 if deduplicate_inputs:
