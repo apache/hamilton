@@ -1,25 +1,28 @@
-# Requirements/data files (not source code)
-.*\.txt
-.*\.jsonl
+# Apache RAT 0.18 paths relative to the release archive root.
 
-# SPDX short license template (is itself a license reference)
-SHORT_LICENSE\.md
+# Data, non-commentable formats, package metadata and requirements files
+**/*.txt
+**/*.jsonl
+**/*.json
+**/*.csv
+**/*.fwf
+**/*.xml
+**/*.ipynb
+**/PKG-INFO
+**/py.typed
 
-# Data files (not source code)
-.*\.json
-.*\.csv
-.*\.fwf
-.*\.xml
+# Version control and RAT configuration
+**/.gitignore
+**/.rat-excludes
+**/SHORT_LICENSE.md
 
-# Git and version control config
-\.gitignore
-\.rat-excludes
+# Vendored files attributed in LICENSE
+hamilton/experimental/databackend.py
+examples/scikit-learn/species_distribution_modeling/original_script.py
 
-# Third-party vendored code with its own license (MIT)
-.*databackend\.py
-
-# Third-party code with its own license (BSD 3-Clause, examples/scikit-learn/species_distribution_modeling/original_script.py)
-original_script\.py
-
-# PKG-INFO (generated metadata)
-PKG-INFO
+# Generated lockfiles, tooling lists, local environment and image assets
+**/uv.lock
+**/.eslintignore
+**/.prettierignore
+**/.env.local
+**/*.svg

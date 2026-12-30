@@ -21,11 +21,15 @@ the original `hash_value()` and the `hash_primitive()` functions.
 """
 
 import collections
+import datetime
 import functools
 import hashlib
 import importlib
+import io
 import sys
+import threading
 import types
+from enum import Enum, Flag
 from typing import NamedTuple
 
 import numpy as np
@@ -227,6 +231,111 @@ def test_hash_primitive(obj, expected_hash):
     assert fingerprint == expected_hash
 
 
+def test_hash_enum_members():
+    """The fingerprint covers the class, the name and the value of an enum member."""
+
+    class Color(Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class Light(Enum):
+        RED = "red"
+
+    class Access(Flag):
+        READ = 1
+        WRITE = 2
+
+    members = [Color.RED, Color.BLUE, Light.RED, Access.READ, Access.READ | Access.WRITE, "red"]
+    fingerprints = [fingerprinting.hash_value(member) for member in members]
+    assert fingerprinting.UNHASHABLE not in fingerprints
+    assert len(set(fingerprints)) == len(members)
+    assert fingerprinting.hash_value([Color.RED]) != fingerprinting.hash_value([Color.BLUE])
+
+
+@pytest.mark.parametrize(
+    ("changes", "is_same"),
+    [
+        ({}, True),
+        ({"names": [("BLUE", 2), ("RED", 1)]}, True),
+        ({"names": [("CRIMSON", 1), ("BLUE", 2)]}, False),
+        ({"names": [("RED", 3), ("BLUE", 2)]}, False),
+        ({"module": "other_module"}, False),
+        ({"qualname": "Other.Color"}, False),
+    ],
+    ids=["nothing", "order", "name", "value", "module", "enclosing class"],
+)
+def test_hash_enum_member_covers_each_part(changes, is_same):
+    def member(names=(("RED", 1), ("BLUE", 2)), module="colors", qualname="Color"):
+        colors = Enum("Color", names, module=module, qualname=qualname)
+        return next(color for color in colors if color.name != "BLUE")
+
+    fingerprints = [fingerprinting.hash_value(m) for m in (member(), member(**changes))]
+    assert fingerprinting.UNHASHABLE not in fingerprints
+    assert (fingerprints[0] == fingerprints[1]) is is_same
+
+
+def test_hash_enum_members_with_slots():
+    class Scale(Enum):
+        __slots__ = ("_name_", "_value_", "__label")
+
+        def __init__(self, value):
+            self.__label = "meters"
+
+        def relabel(self, label):
+            self.__label = label
+
+        RED = 1
+        BLUE = 2
+
+    red, blue = (fingerprinting.hash_value(scale) for scale in Scale)
+    assert fingerprinting.UNHASHABLE not in (red, blue)
+    assert red != blue
+    Scale.RED.relabel("metres")
+    assert fingerprinting.hash_value(Scale.RED) != red
+
+
+def test_hash_enum_member_at_max_depth():
+    class Color(Enum):
+        RED = "red"
+
+    # the member, its attributes and the value each take one level
+    deepest = fingerprinting.MAX_DEPTH - 1
+    assert fingerprinting.hash_value(Color.RED, depth=deepest) != fingerprinting.UNHASHABLE
+    assert (
+        fingerprinting.hash_value(Color.RED, depth=fingerprinting.MAX_DEPTH + 1)
+        == fingerprinting.UNHASHABLE
+    )
+
+
+def test_hash_enum_member_after_its_value_changed():
+    def color(red):
+        return Enum("Color", {"RED": red, "BLUE": "blue"}, module=__name__).RED
+
+    assert fingerprinting.hash_value(color("red")) == fingerprinting.hash_value(color("red"))
+    assert fingerprinting.hash_value(color("red")) != fingerprinting.hash_value(color("crimson"))
+    # the value can be any object, also one that has no fingerprint
+    assert fingerprinting.hash_value(color(object())) == fingerprinting.UNHASHABLE
+
+
+def test_hash_enum_members_that_refer_to_each_other():
+    class Access(Flag):
+        READ = 1
+        WRITE = 2
+
+    class Side(Enum):
+        LEFT = "left"
+        RIGHT = "right"
+
+    # Python keeps the result of `~` on the member
+    fingerprint = fingerprinting.hash_value(Access.READ)
+    assert (~Access.READ, ~Access.WRITE) == (Access.WRITE, Access.READ)
+    assert fingerprint != fingerprinting.UNHASHABLE
+    assert fingerprinting.hash_value(Access.READ) == fingerprint
+
+    Side.LEFT.opposite, Side.RIGHT.opposite = Side.RIGHT, Side.LEFT
+    assert fingerprinting.hash_value(Side.LEFT) == fingerprinting.UNHASHABLE
+
+
 @pytest.mark.parametrize(
     ("obj", "expected_hash"),
     [
@@ -295,6 +404,16 @@ def test_hash_named_tuples_of_different_classes_differ():
 
     assert fingerprinting.hash_value(Celsius(50.0)) == fingerprinting.hash_value(Celsius(50.0))
     assert fingerprinting.hash_value(Celsius(50.0)) != fingerprinting.hash_value(Fahrenheit(50.0))
+
+
+def test_hash_named_tuples_with_different_fields_differ():
+    """pandas creates a class named ``Pandas`` for the rows of any dataframe."""
+    celsius = next(pd.DataFrame({"celsius": [50.0]}).itertuples(index=False))
+    fahrenheit = next(pd.DataFrame({"fahrenheit": [50.0]}).itertuples(index=False))
+    same_fields = next(pd.DataFrame({"celsius": [50.0]}).itertuples(index=False))
+
+    assert fingerprinting.hash_value(celsius) == fingerprinting.hash_value(same_fields)
+    assert fingerprinting.hash_value(celsius) != fingerprinting.hash_value(fahrenheit)
 
 
 @pytest.mark.parametrize(
@@ -512,6 +631,96 @@ def test_hash_pandas_with_unhashable_cells_is_unhashable(obj):
     assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
 
 
+HOURS = pd.date_range("2026-01-01", periods=2, freq="h", tz="UTC")
+
+
+def _categories(categories, ordered=False):
+    return pd.Categorical(["low", "high"], categories=categories, ordered=ordered)
+
+
+def _with_attrs(obj, **attrs):
+    obj.attrs.update(attrs)
+    return obj
+
+
+def test_hash_pandas_with_unhashable_attrs():
+    for obj in (pd.Series([1]), pd.DataFrame({"x": [1]})):
+        assert fingerprinting.hash_value(obj) != fingerprinting.UNHASHABLE
+        _with_attrs(obj, client=object())
+        assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param(
+            pd.Series([1, 2], index=HOURS),
+            pd.Series([1, 2], index=HOURS.tz_convert("Asia/Kolkata")),
+            id="time-zone-of-index",
+        ),
+        pytest.param(
+            pd.Series([1, 2], index=HOURS),
+            pd.Series([1, 2], index=pd.DatetimeIndex(list(HOURS))),
+            id="frequency-of-index",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": [1]}, index=pd.Index(["a"], name="city")),
+            pd.DataFrame({"x": [1]}, index=pd.Index(["a"], name="town")),
+            id="name-of-index",
+        ),
+        pytest.param(
+            pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["from", "to"])),
+            pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["to", "from"])),
+            id="names-of-multiindex",
+        ),
+        pytest.param(
+            pd.DataFrame([[1]], columns=pd.Index(["a"], name="city")),
+            pd.DataFrame([[1]], columns=pd.Index(["a"], name="town")),
+            id="name-of-columns",
+        ),
+        pytest.param(
+            pd.Series(_categories(["low", "high"], ordered=True)),
+            pd.Series(_categories(["high", "low"], ordered=True)),
+            id="order-of-categories",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": _categories(["low", "high"])}),
+            pd.DataFrame({"x": _categories(["low", "high"], ordered=True)}),
+            id="ordered-categories",
+        ),
+        pytest.param(
+            pd.DataFrame({"x": _categories(["low", "high"])}),
+            pd.DataFrame({"x": _categories(["low", "high", "none"])}),
+            id="unused-category",
+        ),
+        pytest.param(
+            pd.Series([1, 2], index=_categories(["low", "high"], ordered=True)),
+            pd.Series([1, 2], index=_categories(["high", "low"], ordered=True)),
+            id="categories-of-index",
+        ),
+        pytest.param(
+            pd.Series([datetime.date(2026, 1, 1)], dtype=object),
+            pd.Series(["2026-01-01"], dtype=object),
+            id="type-of-objects",
+        ),
+        pytest.param(
+            _with_attrs(pd.Series([1]), unit="m"),
+            _with_attrs(pd.Series([1]), unit="ft"),
+            id="attrs-of-series",
+        ),
+        pytest.param(
+            _with_attrs(pd.DataFrame({"x": [1]}), source={"year": 2025}),
+            _with_attrs(pd.DataFrame({"x": [1]}), source={"year": 2026}),
+            id="attrs-of-dataframe",
+        ),
+    ],
+)
+def test_hash_pandas_different_schemas_differ(a, b):
+    """The row hashes are the same for both objects, but a node can depend on the difference."""
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(a.copy())
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
 def test_hash_polars_different_columns_differ():
     """DataFrames with identical values but different column names must hash differently."""
     polars = pytest.importorskip("polars")
@@ -526,6 +735,21 @@ def test_hash_polars_same_schema_same_data_matches():
     a = polars.DataFrame({"x": [1, 2], "y": [3, 4]})
     b = polars.DataFrame({"x": [1, 2], "y": [3, 4]})
     assert fingerprinting.hash_value(a) == fingerprinting.hash_value(b)
+
+
+@pytest.mark.parametrize("make", [io.StringIO, io.BytesIO, threading.Lock])
+def test_hash_memory_address_is_unhashable(make):
+    """Another object can get the same address later, and would then have the same hash."""
+    assert fingerprinting.hash_value(make()) == fingerprinting.UNHASHABLE
+
+
+def test_hash_polars_plans_are_unhashable():
+    """LazyFrames and expressions only hold a Rust object that has no `repr()` of its own."""
+    polars = pytest.importorskip("polars")
+    expression = polars.col("x") > 1
+    lazyframe = polars.LazyFrame({"x": [1, 2]}).filter(expression)
+    assert fingerprinting.hash_value(expression) == fingerprinting.UNHASHABLE
+    assert fingerprinting.hash_value(lazyframe) == fingerprinting.UNHASHABLE
 
 
 def test_hash_polars_different_dtypes_differ():

@@ -206,4 +206,5 @@ This product includes test code derived from pygls
 (https://github.com/openlawlibrary/pygls):
 Copyright (c) Open Law Library. All rights reserved.
 Licensed under the Apache License, Version 2.0.
-See tests/ls_setup.py.
+See tests/ls_setup.py relative to the LSP project directory (the directory
+containing the LSP pyproject.toml).

@@ -26,7 +26,7 @@ description = "Apache Hamilton UI tracking server for dataflow visualization and
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.11, <4"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "DISCLAIMER"]
+license-files = ["LICENSE-wheel", "NOTICE", "DISCLAIMER"]
 keywords = ["hamilton", "ui", "tracking", "visualization"]
 authors = [
     {name = "Stefan Krawczyk", email = "stefank@cs.stanford.edu"},
@@ -75,6 +75,7 @@ name = "hamilton_ui"
 [tool.flit.sdist]
 include = [
     "LICENSE",
+    "LICENSE-wheel",
     "NOTICE",
     "DISCLAIMER",
     "tests/**",

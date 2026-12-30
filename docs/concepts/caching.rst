@@ -250,6 +250,64 @@ The ``DEFAULT`` behavior aims to be easy to use and facilitate iterative develop
     There are other caching behaviors theoretically possible, but these four should cover most cases. Let us know if you have a use case that is not covered.
 
 
+Caching saver results
+~~~~~~~~~~~~~~~~~~~~~
+
+With caching enabled, a saver can return cached metadata without writing again.
+Set ``default_saver_behavior="recompute"`` to run savers on each execution.
+The result store keeps a version for each distinct result. A timestamp or
+write count can change even when the inputs stay the same, so nodes that read
+the metadata run again and the result store can grow.
+
+If you always want to write and do not need cached saver metadata, set
+``default_saver_behavior="disable"``. The saver and its direct consumers run
+each time. If later work needs only a stable field, extract that field in
+a separate node so the later work can still use the cache.
+
+This example requests the same label twice, using one driver and one file path:
+
+.. code-block:: python
+
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from hamilton import driver
+    from hamilton.ad_hoc_utils import create_temporary_module
+    from hamilton.function_modifiers import datasaver
+    from hamilton.io.utils import get_file_metadata
+
+    @datasaver()
+    def export_orders(path: str) -> dict:
+        print("Writing orders")
+        Path(path).write_text("order-1\n", encoding="utf-8")
+        return get_file_metadata(path)
+
+    def export_path(export_orders: dict) -> str:
+        print("Reading the path")
+        return export_orders["file_metadata"]["path"]
+
+    def download_label(export_path: str) -> str:
+        print("Building the label")
+        return f"Download {export_path}"
+
+    with TemporaryDirectory() as directory:
+        path = str(Path(directory) / "orders.txt")
+        dr = (
+            driver.Builder()
+            .with_modules(create_temporary_module(export_orders, export_path, download_label))
+            .with_cache(path=Path(directory) / "cache", default_saver_behavior="disable")
+            .build()
+        )
+        for _ in range(2):
+            result = dr.execute(["download_label"], inputs={"path": path})
+            assert result["download_label"] == f"Download {path}"
+
+You see ``Writing orders`` and ``Reading the path`` twice, but
+``Building the label`` only once. The second call reuses the label because ``export_path``
+returns the same string. This also works with ``"recompute"`` when only the
+timestamp changes. Use the path alone only when it determines the result.
+A node that reads the file may need to run again when its contents change.
+
 Setting caching behavior
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
