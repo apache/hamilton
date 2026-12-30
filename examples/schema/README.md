@@ -21,7 +21,9 @@ under the License.
 
 The `SchemaValidator()` adapter stores the schema of each dataframe as a `pyarrow.Schema`. On subsequent runs, it compares each node's output with its stored reference schema.
 
-Each column has a zero-based `position`. When a column moves, the diff shows its current position (`cur`) and its position in the reference schema (`ref`). Inserting or removing a column also changes the positions of the columns that follow it.
+Column names must be unique. `SchemaValidator` matches columns by name, so rename duplicate columns before validation.
+
+Each column has a zero-based, absolute `position`. The diff reports every column whose index changes, even when the relative order stays the same. For example, inserting `currency` between `id` and `amount` moves `amount` from index 1 (`ref`) to index 2 (`cur`). Code that reads column 1 now gets `currency`.
 
 ## Content
 ## Simple example

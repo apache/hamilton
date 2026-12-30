@@ -225,6 +225,7 @@ def human_readable_diff(diff: dict) -> dict:
 def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
     """Convert a pyarrow.Schema to a JSON-serializable dictionary
 
+    Field names must be unique because they serve as dictionary keys.
     Each field includes its zero-based position in the schema.
     """
 
