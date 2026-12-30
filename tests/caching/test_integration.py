@@ -480,6 +480,27 @@ def test_nodes_with_enum_values_are_cached(tmp_path):
     assert result == "[ft]"
 
 
+class Scale(enum.Enum):
+    __slots__ = ("_name_", "_value_")
+    SMALL = 1
+    LARGE = 2
+
+
+def test_nodes_with_slotted_enum_values_get_their_own_result(tmp_path):
+    def size(scale: Scale) -> int:
+        return scale.value
+
+    module = ad_hoc_utils.create_temporary_module(size)
+    for scale in Scale:
+        results = execute_dataflow(
+            module=module,
+            cache=HamiltonCacheAdapter(path=tmp_path),
+            final_vars=["size"],
+            inputs={"scale": scale},
+        )
+        assert results["size"] == scale.value
+
+
 def test_recompute_behavior(tmp_path):
     cache = HamiltonCacheAdapter(path=tmp_path)
     module = ad_hoc_utils.create_temporary_module(node_A(), node_B_depends_on_A())

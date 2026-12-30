@@ -196,7 +196,7 @@ def hash_primitive(obj, *args, **kwargs) -> str:
 
 @hash_value.register(Enum)
 def hash_enum(obj, *args, depth: int = 0, **kwargs) -> str:
-    """Hash the class, the name, the value and any other attribute of an enum member.
+    """Hash the class, the name, the value and any other attribute or slot of an enum member.
 
     The base case can't do this because `__objclass__` holds the class itself, which is
     unhashable. `_sort_order_` is only the position of the member, and `_inverted_` appears
@@ -207,8 +207,11 @@ def hash_enum(obj, *args, depth: int = 0, **kwargs) -> str:
     if depth > MAX_DEPTH:
         return UNHASHABLE
 
+    # the state is a tuple of `__dict__` and the slots if the class or a mixin has `__slots__`
+    state = object.__getstate__(obj)
+    parts = state if isinstance(state, tuple) else (state,)
     skipped = ("__objclass__", "_sort_order_", "_inverted_")
-    attributes = {k: v for k, v in vars(obj).items() if k not in skipped}
+    attributes = {k: v for part in parts if part for k, v in part.items() if k not in skipped}
     hashed_attributes = hash_value(attributes, depth=depth + 1)
     # See hash_sequence: an unhashable part must not fold into a structural hash.
     if hashed_attributes == UNHASHABLE:
