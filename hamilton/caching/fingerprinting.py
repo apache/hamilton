@@ -334,7 +334,7 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
     return _hash_bytes(buffer)
 
 
-def _describe_pandas_values(values) -> str:
+def _describe_pandas_values(values, codes=None) -> str:
     """Describe the dtype of a pandas Series or Index.
 
     Neither ``str(dtype)`` nor the row hashes include the categories, their order, or
@@ -350,6 +350,11 @@ def _describe_pandas_values(values) -> str:
         if inferred.startswith("mixed"):
             # pandas can hash [1, "2"] and ["1", 2] alike. Keep the type at each position.
             type_hashes = pd.util.hash_array(values.map(type).to_numpy())
+            if codes is not None:
+                # MultiIndex levels store unique labels. Codes give their order and -1 marks gaps.
+                type_hashes = pd.api.extensions.take(
+                    type_hashes, codes, allow_fill=True, fill_value=0
+                )
             return f"{dtype}:{inferred}:{_hash_bytes(type_hashes.tobytes())}"
         return f"{dtype}:{inferred}"
     return str(dtype)
@@ -357,7 +362,13 @@ def _describe_pandas_values(values) -> str:
 
 def _describe_pandas_index(index) -> str:
     """Describe the names, dtypes (including a time zone) and frequency of an index."""
-    levels = [_describe_pandas_values(level) for level in getattr(index, "levels", [index])]
+    if hasattr(index, "levels"):
+        levels = [
+            _describe_pandas_values(level, codes)
+            for level, codes in zip(index.levels, index.codes, strict=True)
+        ]
+    else:
+        levels = [_describe_pandas_values(index)]
     return f"{list(index.names)}:{levels}:{getattr(index, 'freq', None)}"
 
 

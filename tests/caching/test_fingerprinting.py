@@ -653,6 +653,11 @@ def test_hash_pandas_cycle_inside_attrs_is_unhashable():
             id="dtype-of-multiindex-level",
         ),
         pytest.param(
+            pd.Series([1, 2], index=pd.MultiIndex.from_arrays([["a", "b"], [1, "2"]])),
+            pd.Series([1, 2], index=pd.MultiIndex.from_arrays([["a", "b"], ["1", 2]])),
+            id="types-in-mixed-multiindex-level",
+        ),
+        pytest.param(
             pd.DataFrame([[1]], columns=pd.Index(["a"], name="city")),
             pd.DataFrame([[1]], columns=pd.Index(["a"], name="town")),
             id="name-of-columns",
@@ -703,6 +708,16 @@ def test_hash_pandas_different_schemas_differ(a, b):
     """The row hashes are the same for both objects, but a node can depend on the difference."""
     assert fingerprinting.hash_value(a) == fingerprinting.hash_value(a.copy())
     assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
+def test_hash_mixed_multiindex_with_missing_label():
+    # Both indexes have the same rows. The missing label must not select the last level value.
+    a = pd.MultiIndex(levels=[[1, "2"]], codes=[[0, -1, 1]])
+    b = pd.MultiIndex(levels=[["2", 1]], codes=[[1, -1, 0]])
+    assert a.equals(b)
+    assert fingerprinting.hash_value(pd.Series([1, 2, 3], index=a)) == fingerprinting.hash_value(
+        pd.Series([1, 2, 3], index=b)
+    )
 
 
 def test_hash_polars_different_columns_differ():
