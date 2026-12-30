@@ -92,12 +92,15 @@ through Apache Hamilton, act as a pipe. For example:
 Case 1: load, join, and filter data (aggregations not shown):
 ```python
 import pyspark.sql as ps
+from hamilton.function_modifiers import load_from, source
+
 
 @load_from.csv(path="data_1.csv", inject_="raw_data_1", spark=source("spark"))
-@load_from.parquet(path="data_2.parquet", inject_="raw_data_2")
+@load_from.parquet(path="data_2.parquet", inject_="raw_data_2", spark=source("spark"))
 def all_initial_data_unfiltered(raw_data_1: ps.DataFrame, raw_data_2: ps.DataFrame) -> ps.DataFrame:
     """Combines the two loaded dataframes"""
     return _custom_join(raw_data_1, raw_data_2)
+
 
 def all_initial_data(all_initial_data_unfiltered: ps.DataFrame) -> ps.DataFrame:
     """Filters the combined dataframe"""
