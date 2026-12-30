@@ -107,7 +107,6 @@ class GraphExecutor(abc.ABC):
         :param final_vars: Variables we want
         :param overrides: Overrides --- these short-circuit computation
         :param inputs: Inputs to the Graph.
-        :param adapter: Adapter to use for execution (optional).
         :param run_id: Run ID for the DAG run.
         :return: The output of the final variables, in dictionary form.
         """
@@ -119,7 +118,7 @@ class GraphExecutor(abc.ABC):
         Some executors allow API constructs that others do not support
         (such as Parallelizable[]/Collect[])
 
-        :param fg: Graph to execute
+        :param nodes_to_execute: Nodes that will be executed
         :return: Whether or not the executor can execute the graph.
         """
         pass
@@ -188,7 +187,7 @@ class TaskBasedGraphExecutor(GraphExecutor):
 
         :param execution_manager: Utility to assign task executors to node groups
         :param grouping_strategy: Utility to group nodes into tasks
-        :param result_builder: Utility to build the final result"""
+        :param adapter: Adapter to use for execution"""
 
         self.execution_manager = execution_manager
         self.grouping_strategy = grouping_strategy
@@ -1845,9 +1844,9 @@ class Builder:
         return self
 
     def with_adapters(self, *adapters: lifecycle_base.LifecycleAdapter) -> Self:
-        """Sets the adapter to use.
+        """Sets the adapters to use.
 
-        :param adapter: Adapter to use.
+        :param adapters: Adapters to use.
         :return: self
         """
         if any(isinstance(adapter, HamiltonCacheAdapter) for adapter in adapters):
@@ -2028,7 +2027,7 @@ class Builder:
     def with_grouping_strategy(self, grouping_strategy: grouping.GroupingStrategy) -> Self:
         """Sets a node grouper, which tells the driver how to group nodes into tasks for execution.
 
-        :param node_grouper: Node grouper to use.
+        :param grouping_strategy: Grouping strategy to use.
         :return: self
         """
         self._require_v2("Cannot set grouping strategy without first enabling the V2 Driver")
