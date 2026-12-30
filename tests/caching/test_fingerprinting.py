@@ -23,7 +23,9 @@ the original `hash_value()` and the `hash_primitive()` functions.
 import functools
 import hashlib
 import importlib
+import io
 import sys
+import threading
 import types
 
 import numpy as np
@@ -483,6 +485,21 @@ def test_hash_polars_same_schema_same_data_matches():
     a = polars.DataFrame({"x": [1, 2], "y": [3, 4]})
     b = polars.DataFrame({"x": [1, 2], "y": [3, 4]})
     assert fingerprinting.hash_value(a) == fingerprinting.hash_value(b)
+
+
+@pytest.mark.parametrize("make", [io.StringIO, io.BytesIO, threading.Lock])
+def test_hash_memory_address_is_unhashable(make):
+    """Another object can get the same address later, and would then have the same hash."""
+    assert fingerprinting.hash_value(make()) == fingerprinting.UNHASHABLE
+
+
+def test_hash_polars_plans_are_unhashable():
+    """LazyFrames and expressions only hold a Rust object that has no `repr()` of its own."""
+    polars = pytest.importorskip("polars")
+    expression = polars.col("x") > 1
+    lazyframe = polars.LazyFrame({"x": [1, 2]}).filter(expression)
+    assert fingerprinting.hash_value(expression) == fingerprinting.UNHASHABLE
+    assert fingerprinting.hash_value(lazyframe) == fingerprinting.UNHASHABLE
 
 
 def test_hash_polars_different_dtypes_differ():

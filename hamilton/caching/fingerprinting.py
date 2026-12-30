@@ -39,6 +39,7 @@ import base64
 import datetime
 import functools
 import logging
+import re
 import sys
 from collections.abc import Mapping, Sequence, Set
 from typing import TYPE_CHECKING
@@ -170,9 +171,15 @@ def hash_repr(obj, *args, **kwargs) -> str:
     While `.__repr__()` might not be implemented for all classes, the function
     `repr()` will handle it, along with exceptions, to always return a value.
 
+    A representation such as ``<_io.StringIO object at 0x7f00>`` only has the memory address,
+    which the next object can get as well. Such an object is unhashable.
+
     Primitive type returns a hash and doesn't have to handle depth.
     """
-    return hash_primitive(repr(obj))
+    representation = repr(obj)
+    if re.search(r" at 0x[0-9a-fA-F]+", representation):
+        return UNHASHABLE
+    return hash_primitive(representation)
 
 
 # we need to use explicit multiple registration because older Python
