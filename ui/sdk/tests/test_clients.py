@@ -17,6 +17,7 @@
 
 import asyncio
 import contextlib
+import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -137,6 +138,7 @@ class FakeBackend:
 
     def __init__(self):
         self.events = []
+        self.run_end_times = []
         self.failing_dag_run_ids = set()
         self.can_respond = asyncio.Event()
         self.can_respond.set()
@@ -152,6 +154,7 @@ class FakeBackend:
 
     async def end_run(self, request):
         self.events.append((int(request.match_info["dag_run_id"]), "end"))
+        self.run_end_times.append((await request.json())["run_end_time"])
         return web.Response()
 
 
@@ -191,6 +194,25 @@ def test_async_run_end_sends_pending_updates_first():
             await _update(client, 1, "queued")
             await client.log_dag_run_end(1, "SUCCESS")
             assert backend.events == [(1, ["batched", "queued"]), (1, "end")]
+
+    asyncio.run(run())
+
+
+def test_async_run_end_time_excludes_the_wait_for_pending_updates():
+    finished_at = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+
+    async def run():
+        async with _client_and_backend() as (client, backend):
+            await client.ainit()
+            await _update(client, 1, "a")
+            with patch("hamilton_sdk.api.clients.datetime") as clock:
+                # Sending the updates moves the clock forward by 5 seconds.
+                clock.datetime.now.side_effect = lambda tz: (
+                    finished_at + datetime.timedelta(seconds=5 * len(backend.events))
+                )
+                await client.log_dag_run_end(1, "SUCCESS")
+            assert backend.events == [(1, ["a"]), (1, "end")]
+            assert backend.run_end_times == [finished_at.isoformat()]
 
     asyncio.run(run())
 

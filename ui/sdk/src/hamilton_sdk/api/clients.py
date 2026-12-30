@@ -928,10 +928,10 @@ class BasicAsynchronousHamiltonClient(HamiltonClient):
         )
 
     async def log_dag_run_end(self, dag_run_id: int, status: str):
-        await self._flush_dag_run(dag_run_id)
         logger.debug(f"Logging end of DAG run {dag_run_id} with status {status}")
         url = f"{self.base_url}/dag_runs/{dag_run_id}/"
         data = make_json_safe({"run_status": status, "run_end_time": datetime.datetime.now(UTC)})
+        await self._flush_dag_run(dag_run_id)
         headers = self._common_headers()
         async with aiohttp.ClientSession() as session:
             async with session.put(url, json=data, headers=headers, ssl=self.ssl) as response:
