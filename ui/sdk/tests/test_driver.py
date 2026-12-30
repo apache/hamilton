@@ -160,7 +160,9 @@ def test_dag_hash_changes_when_same_named_step_source_changes():
 
 
 def test_dag_hash_is_deterministic():
-    build = lambda: hamilton_driver.Builder().with_modules(colliding_step_sources).build()  # noqa: E731
+    def build():
+        return hamilton_driver.Builder().with_modules(colliding_step_sources).build()
+
     assert hash_dag(build().graph) == hash_dag(build().graph)
 
 
