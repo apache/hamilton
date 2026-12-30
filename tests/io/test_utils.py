@@ -26,7 +26,18 @@ import pandas as pd
 import pytest
 from sqlalchemy import create_engine
 
-from hamilton.io.utils import SQL_METADATA, get_file_metadata, get_sql_metadata, get_sql_source
+from hamilton.io.utils import (
+    SQL_METADATA,
+    get_file_metadata,
+    get_path_from_metadata,
+    get_sql_metadata,
+    get_sql_source,
+)
+
+
+def test_get_path_from_metadata():
+    assert get_path_from_metadata({"path": "orders.txt"}) == "orders.txt"
+    assert get_path_from_metadata({"path": ""}) is None
 
 
 def test_get_sql_metadata():
