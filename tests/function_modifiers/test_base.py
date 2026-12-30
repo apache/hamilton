@@ -178,7 +178,16 @@ def test_compliment_does_not_compare_nodes_pairwise(monkeypatch):
         Node, "__eq__", lambda self, other: comparisons.append(1) or original_eq(self, other)
     )
     assert NodeTransformer.compliment(nodes, nodes) == []
-    kept = NodeTransformer.compliment(nodes, nodes[10:])
-    # hash collisions may still cause a few comparisons, pairwise search needs over a thousand
+    kept = NodeTransformer.compliment(nodes, nodes[1:])
+    # only the kept node is compared with the others, pairwise search needs over a thousand
     assert len(comparisons) < len(nodes)
-    assert [n.name for n in kept] == [f"node_{i}" for i in range(10)]
+    assert [n.name for n in kept] == ["node_0"]
+
+
+def test_compliment_accepts_unhashable_nodes():
+    class UnhashableNode(Node):
+        def __eq__(self, other):
+            return self is other
+
+    nodes = [UnhashableNode(name, int, callabl=lambda: 1, input_types={}) for name in "ab"]
+    assert NodeTransformer.compliment(nodes, nodes[1:]) == nodes[:1]
