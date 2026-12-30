@@ -256,7 +256,7 @@ class LoadFromDecorator(NodeInjector):
                 (namespace, "load_data") if namespace else ("load_data",)
             ),  # We want no namespace in this case
             bound_arguments=(
-                loader_cls.__qualname__,
+                loader_cls,
                 dependencies,
                 *resolved_kwargs,
                 *resolved_kwargs.values(),
@@ -603,7 +603,7 @@ class SaveToDecorator(SingleNodeNodeTransformer):
                 "hamilton.data_saver.classname": f"{saver_cls.__qualname__}",
             },
             bound_arguments=(
-                saver_cls.__qualname__,
+                saver_cls,
                 dependencies,
                 *resolved_kwargs,
                 *resolved_kwargs.values(),

@@ -113,7 +113,7 @@ class BaseDataValidationDecorator(base.NodeTransformer):
                     },
                 },
                 bound_arguments=(
-                    type(validator).__qualname__,
+                    type(validator),
                     *vars(validator),
                     *vars(validator).values(),
                 ),

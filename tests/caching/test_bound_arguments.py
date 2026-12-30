@@ -17,6 +17,8 @@
 
 """Arguments that a decorator or materializer fixed for a node are part of its cache key."""
 
+import importlib.util
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +28,7 @@ from hamilton import ad_hoc_utils, driver
 from hamilton.data_quality.base import DataValidationError
 from hamilton.function_modifiers import (
     check_output,
+    check_output_custom,
     does,
     extract_fields,
     group,
@@ -38,6 +41,7 @@ from hamilton.function_modifiers import (
     subdag,
     value,
 )
+from hamilton.function_modifiers.adapters import LoadFromDecorator, SaveToDecorator
 from hamilton.io.materialization import from_, to
 
 from .test_integration import check_execution
@@ -296,3 +300,123 @@ def test_changed_saver_path_do_save(tmp_path):
         )
         dr.execute(["saved"])
         assert path.exists()
+
+
+ADAPTERS = """
+import dataclasses
+
+from hamilton.data_quality.base import DataValidator, ValidationResult
+from hamilton.io.data_adapters import DataLoader, DataSaver
+
+
+class Adapter:
+    @classmethod
+    def name(cls):
+        return "adapter"
+
+    @classmethod
+    def applicable_types(cls):
+        return [int]
+
+
+@dataclasses.dataclass
+class Loader(Adapter, DataLoader):
+    def load_data(self, type_):
+        return RATE, {}
+
+
+class InheritedLoader(Loader):
+    pass
+
+
+@dataclasses.dataclass
+class Saver(Adapter, DataSaver):
+    path: str
+
+    def save_data(self, data):
+        with open(self.path, "w") as file:
+            file.write(str(data * RATE))
+        return {}
+
+
+class AtMost(DataValidator):
+    def applies_to(self, datatype):
+        return datatype is int
+
+    def description(self):
+        return "at most RATE"
+
+    @classmethod
+    def name(cls):
+        return "at_most"
+
+    def validate(self, dataset):
+        return ValidationResult(passes=dataset <= RATE, message="", diagnostics={})
+"""
+
+
+@pytest.fixture
+def import_adapters(tmp_path, monkeypatch):
+    """Imports the adapters with another number in their code, as a new process would."""
+
+    def import_(rate):
+        path = tmp_path / str(rate) / "adapters.py"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(ADAPTERS.replace("RATE", str(rate)))
+        spec = importlib.util.spec_from_file_location("adapters", path)
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "adapters", module)
+        spec.loader.exec_module(module)
+        return module
+
+    return import_
+
+
+def _execute_cached(fn, final_var, tmp_path):
+    module = ad_hoc_utils.create_temporary_module(fn)
+    dr = driver.Builder().with_modules(module).with_cache(path=tmp_path / "cache").build()
+    return dr.execute([final_var])[final_var], dr.cache
+
+
+@pytest.mark.parametrize("name", ["Loader", "InheritedLoader"])
+def test_edited_loader_do_recompute(name, import_adapters, tmp_path):
+    def execute(rate):
+        @LoadFromDecorator([getattr(import_adapters(rate), name)])
+        def price(raw: int) -> int:
+            return 100 * raw
+
+        return _execute_cached(price, "price", tmp_path)
+
+    assert execute(2)[0] == 200
+    price, cache = execute(2)
+    assert price == 200
+    check_execution(cache=cache, did_not=["price"])
+    assert execute(5)[0] == 500
+
+
+def test_edited_saver_do_save(import_adapters, tmp_path):
+    saved = tmp_path / "saved.txt"
+
+    for rate in (2, 5):
+
+        @SaveToDecorator(
+            [import_adapters(rate).Saver], output_name_="saved", path=value(str(saved))
+        )
+        def price() -> int:
+            return 100
+
+        _execute_cached(price, "saved", tmp_path)
+        assert saved.read_text() == str(100 * rate)
+
+
+def test_edited_check_do_validate(import_adapters, tmp_path):
+    def execute(rate):
+        @check_output_custom(import_adapters(rate).AtMost(importance="fail"))
+        def size() -> int:
+            return 7
+
+        return _execute_cached(size, "size", tmp_path)[0]
+
+    assert execute(10) == 7
+    with pytest.raises(DataValidationError):
+        execute(5)

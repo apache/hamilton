@@ -833,17 +833,29 @@ class HamiltonCacheAdapter(
         return self._version_data(result=result, run_id=run_id, node_name=None)
 
     @staticmethod
+    def _version_class(cls: type) -> str:
+        """Version a class, e.g. a data loader, by its own source code and that of its bases."""
+        versions = []
+        for base in inspect.getmro(cls):
+            try:
+                source = graph_types.hash_source_code(base)
+            except (OSError, TypeError):  # built-in or without a source file
+                source = None
+            versions.append([base.__module__, base.__qualname__, source])
+        return fingerprinting.hash_value(versions)
+
+    @staticmethod
     def _version_bound_argument(argument: Any) -> str:
         """Version an argument that a decorator or materializer fixed for a node.
 
-        Functions and classes are versioned by their source code, and other arguments that can't
-        be hashed by their pickle. If that isn't possible either, only the type counts, because
+        Functions and classes are versioned by their source code, classes with that of their
+        bases, and other arguments that can't be hashed by their pickle. If that isn't possible either, only the type counts, because
         with a random version, as for unhashable results, the node would run every time.
         """
         if inspect.isfunction(argument):
             hash_argument = graph_types.hash_function_source
         elif inspect.isclass(argument):
-            hash_argument = graph_types.hash_source_code
+            hash_argument = HamiltonCacheAdapter._version_class
         else:
             hash_argument = fingerprinting.hash_value
 
