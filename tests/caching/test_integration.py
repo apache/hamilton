@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import enum
 import itertools
 from pathlib import Path
 
@@ -443,6 +444,61 @@ def test_caching_pandas_dataframe(tmp_path):
     check_execution(cache=cache, did_not=["A", "B"])
     check_metadata_store_size(cache=cache, size=2)
     check_results_exist_in_store(cache, ["A", "B"])
+
+
+class Unit(enum.Enum):
+    METER = "m"
+    FOOT = "ft"
+
+
+def test_nodes_with_enum_values_are_cached(tmp_path):
+    def chosen_unit(unit: Unit) -> Unit:
+        return unit
+
+    def label(chosen_unit: Unit) -> str:
+        return f"[{chosen_unit.value}]"
+
+    module = ad_hoc_utils.create_temporary_module(chosen_unit, label)
+
+    def run(unit):
+        cache = HamiltonCacheAdapter(path=tmp_path)
+        results = execute_dataflow(
+            module=module, cache=cache, final_vars=["label"], inputs={"unit": unit}
+        )
+        return cache, results["label"]
+
+    cache, result = run(Unit.METER)
+    check_execution(cache=cache, did=["chosen_unit", "label"])
+    assert result == "[m]"
+
+    cache, result = run(Unit.METER)
+    check_execution(cache=cache, did_not=["chosen_unit", "label"])
+    assert result == "[m]"
+
+    cache, result = run(Unit.FOOT)
+    check_execution(cache=cache, did=["chosen_unit", "label"])
+    assert result == "[ft]"
+
+
+class Scale(enum.Enum):
+    __slots__ = ("_name_", "_value_")
+    SMALL = 1
+    LARGE = 2
+
+
+def test_nodes_with_slotted_enum_values_get_their_own_result(tmp_path):
+    def size(scale: Scale) -> int:
+        return scale.value
+
+    module = ad_hoc_utils.create_temporary_module(size)
+    for scale in Scale:
+        results = execute_dataflow(
+            module=module,
+            cache=HamiltonCacheAdapter(path=tmp_path),
+            final_vars=["size"],
+            inputs={"scale": scale},
+        )
+        assert results["size"] == scale.value
 
 
 def test_recompute_behavior(tmp_path):

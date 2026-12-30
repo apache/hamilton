@@ -27,6 +27,7 @@ import io
 import sys
 import threading
 import types
+from enum import Enum, Flag
 
 import numpy as np
 import pandas as pd
@@ -225,6 +226,111 @@ def test_hash_set_propagates_unhashable_element():
 def test_hash_primitive(obj, expected_hash):
     fingerprint = fingerprinting.hash_primitive(obj)
     assert fingerprint == expected_hash
+
+
+def test_hash_enum_members():
+    """The fingerprint covers the class, the name and the value of an enum member."""
+
+    class Color(Enum):
+        RED = "red"
+        BLUE = "blue"
+
+    class Light(Enum):
+        RED = "red"
+
+    class Access(Flag):
+        READ = 1
+        WRITE = 2
+
+    members = [Color.RED, Color.BLUE, Light.RED, Access.READ, Access.READ | Access.WRITE, "red"]
+    fingerprints = [fingerprinting.hash_value(member) for member in members]
+    assert fingerprinting.UNHASHABLE not in fingerprints
+    assert len(set(fingerprints)) == len(members)
+    assert fingerprinting.hash_value([Color.RED]) != fingerprinting.hash_value([Color.BLUE])
+
+
+@pytest.mark.parametrize(
+    ("changes", "is_same"),
+    [
+        ({}, True),
+        ({"names": [("BLUE", 2), ("RED", 1)]}, True),
+        ({"names": [("CRIMSON", 1), ("BLUE", 2)]}, False),
+        ({"names": [("RED", 3), ("BLUE", 2)]}, False),
+        ({"module": "other_module"}, False),
+        ({"qualname": "Other.Color"}, False),
+    ],
+    ids=["nothing", "order", "name", "value", "module", "enclosing class"],
+)
+def test_hash_enum_member_covers_each_part(changes, is_same):
+    def member(names=(("RED", 1), ("BLUE", 2)), module="colors", qualname="Color"):
+        colors = Enum("Color", names, module=module, qualname=qualname)
+        return next(color for color in colors if color.name != "BLUE")
+
+    fingerprints = [fingerprinting.hash_value(m) for m in (member(), member(**changes))]
+    assert fingerprinting.UNHASHABLE not in fingerprints
+    assert (fingerprints[0] == fingerprints[1]) is is_same
+
+
+def test_hash_enum_members_with_slots():
+    class Scale(Enum):
+        __slots__ = ("_name_", "_value_", "__label")
+
+        def __init__(self, value):
+            self.__label = "meters"
+
+        def relabel(self, label):
+            self.__label = label
+
+        RED = 1
+        BLUE = 2
+
+    red, blue = (fingerprinting.hash_value(scale) for scale in Scale)
+    assert fingerprinting.UNHASHABLE not in (red, blue)
+    assert red != blue
+    Scale.RED.relabel("metres")
+    assert fingerprinting.hash_value(Scale.RED) != red
+
+
+def test_hash_enum_member_at_max_depth():
+    class Color(Enum):
+        RED = "red"
+
+    # the member, its attributes and the value each take one level
+    deepest = fingerprinting.MAX_DEPTH - 1
+    assert fingerprinting.hash_value(Color.RED, depth=deepest) != fingerprinting.UNHASHABLE
+    assert (
+        fingerprinting.hash_value(Color.RED, depth=fingerprinting.MAX_DEPTH + 1)
+        == fingerprinting.UNHASHABLE
+    )
+
+
+def test_hash_enum_member_after_its_value_changed():
+    def color(red):
+        return Enum("Color", {"RED": red, "BLUE": "blue"}, module=__name__).RED
+
+    assert fingerprinting.hash_value(color("red")) == fingerprinting.hash_value(color("red"))
+    assert fingerprinting.hash_value(color("red")) != fingerprinting.hash_value(color("crimson"))
+    # the value can be any object, also one that has no fingerprint
+    assert fingerprinting.hash_value(color(object())) == fingerprinting.UNHASHABLE
+
+
+def test_hash_enum_members_that_refer_to_each_other():
+    class Access(Flag):
+        READ = 1
+        WRITE = 2
+
+    class Side(Enum):
+        LEFT = "left"
+        RIGHT = "right"
+
+    # Python keeps the result of `~` on the member
+    fingerprint = fingerprinting.hash_value(Access.READ)
+    assert (~Access.READ, ~Access.WRITE) == (Access.WRITE, Access.READ)
+    assert fingerprint != fingerprinting.UNHASHABLE
+    assert fingerprinting.hash_value(Access.READ) == fingerprint
+
+    Side.LEFT.opposite, Side.RIGHT.opposite = Side.RIGHT, Side.LEFT
+    assert fingerprinting.hash_value(Side.LEFT) == fingerprinting.UNHASHABLE
 
 
 @pytest.mark.parametrize(
