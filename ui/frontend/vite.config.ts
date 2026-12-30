@@ -18,10 +18,33 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import tailwindPlugins from './tailwind-plugins.json'
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      // CSS does not appear in JS source maps. Retain package paths for the
+      // release verifier even when Vite merges multiple stylesheets.
+      name: 'hamilton-css-inputs',
+      apply: 'build',
+      generateBundle() {
+        const inputs = Array.from(this.getModuleIds())
+          .map((id) => path.relative(__dirname, id).split(path.sep).join('/'))
+          .filter((id) => id.startsWith('node_modules/') && /\.css($|\?)/.test(id))
+          .sort()
+        this.emitFile({
+          type: 'asset',
+          fileName: 'css-inputs.json',
+          source: JSON.stringify([
+            ...inputs,
+            ...['tailwindcss', ...tailwindPlugins].map((name) => 'node_modules/' + name),
+          ]),
+        })
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -32,6 +55,7 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       output: {
+        sourcemapExcludeSources: true,
         // Split vendor chunks for better caching. Vite 8's rolldown-based
         // bundler requires manualChunks to be a function rather than an
         // object of arrays.

@@ -40,7 +40,7 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Check prerequisites
-for cmd in gpg java uv svn; do
+for cmd in gpg java uv svn node npm; do
     if ! command -v "$cmd" > /dev/null 2>&1; then
         echo "ERROR: $cmd is required but not found. Please install it."
         exit 1
@@ -100,26 +100,12 @@ done
 # --- Step 4: Apache RAT license check ---
 echo ""
 echo "--- Checking license headers (Apache RAT) ---"
-RAT_JAR="${SCRIPT_DIR}/../apache-rat-0.15.jar"
+RAT_JAR="${RAT_JAR:-$ARTIFACTS_DIR/apache-rat-0.18.jar}"
 if [ ! -f "$RAT_JAR" ]; then
-    RAT_JAR="/tmp/apache-rat-0.15.jar"
-    [ -f "$RAT_JAR" ] || curl -sO -o "$RAT_JAR" https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.15/apache-rat-0.15.jar
+    curl -fsSL -o "$RAT_JAR" https://repo1.maven.org/maven2/org/apache/rat/apache-rat/0.18/apache-rat-0.18.jar
 fi
-RAT_EXCLUDES="${SCRIPT_DIR}/../../.rat-excludes"
-
-extract_dir="/tmp/rat-ui-$$"
-mkdir -p "$extract_dir"
-tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$extract_dir"
-unknown=$(java -jar "$RAT_JAR" -E "$RAT_EXCLUDES" -d "$extract_dir" 2>&1 | grep -c "!?????" || true)
-if [ "$unknown" -eq 0 ]; then
-    echo "  ✓ All files have approved licenses"
-else
-    echo "  ✗ ${unknown} file(s) missing license headers"
-    java -jar "$RAT_JAR" -E "$RAT_EXCLUDES" -d "$extract_dir" 2>&1 | grep "!?????"
-    rm -rf "$extract_dir"
-    exit 1
-fi
-rm -rf "$extract_dir"
+uv run --no-project python "${SCRIPT_DIR}/../verify_apache_artifacts.py" licenses \
+    --rat-jar "$RAT_JAR" --artifacts-dir "$ARTIFACTS_DIR"
 
 # --- Step 5: Build from source ---
 echo ""
@@ -127,7 +113,7 @@ echo "--- Building from source ---"
 build_dir="/tmp/build-ui-$$"
 mkdir -p "$build_dir"
 tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$build_dir"
-src_dir=$(ls -d ${build_dir}/*/ | head -1)
+src_dir="$build_dir/${SRC_TAR%.tar.gz}"
 
 # Verify source tarball does NOT contain compiled frontend assets.
 # JS/CSS bundles would require third-party license auditing.
@@ -139,12 +125,9 @@ else
     echo "  ✓ Source tarball does not contain compiled frontend assets"
 fi
 
-# Note: The UI source tarball does not include compiled frontend assets.
-# The release script builds the frontend (npm run build) before flit build.
-# Here we verify the backend builds correctly; the wheel from SVN includes
-# the pre-compiled frontend and is what's tested in step 6.
-if (cd "$src_dir" && uvx flit build --no-use-vcs) 2>&1 | grep -q "Built wheel"; then
-    echo "  ✓ Built from source successfully (backend only)"
+if (cd "$src_dir" && uv run --no-project --with flit --with twine python \
+        scripts/apache_release_helper.py --rebuild --package ui "$VERSION" "$RC"); then
+    echo "  ✓ Built from source successfully"
 else
     echo "  ✗ Build from source failed"
     rm -rf "$build_dir"
