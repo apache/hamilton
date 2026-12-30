@@ -154,10 +154,10 @@ class HuggingFaceDSParquetSaver(DataSaver):
         }
         if is_dataset:
             ds_meta.update({"size_in_bytes": ds.size_in_bytes, "features": ds.features.to_dict()})
-        if isinstance(self.path_or_buf, BinaryIO):
+        if hasattr(self.path_or_buf, "write"):
             f_meta = {}
         else:
-            f_meta = (utils.get_file_metadata(self.path_or_buf),)
+            f_meta = utils.get_file_metadata(self.path_or_buf)[utils.FILE_METADATA]
         return {"file_metadata": f_meta, "dataset_metadata": ds_meta}
 
     @classmethod

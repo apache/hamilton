@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import io
 import json
 import pathlib
 
@@ -55,12 +56,23 @@ def test_hfds_parquet_saver(tmp_path: pathlib.Path):
         "rows": 3,
         "size_in_bytes": None,
     }
-    assert "file_metadata" in metadata
+    assert metadata["file_metadata"]["path"] == str(file_path)
+    assert metadata["file_metadata"]["size"] == file_path.stat().st_size
     assert huggingface_extensions.HuggingFaceDSParquetSaver.applicable_types() == list(
         huggingface_extensions.HF_types
     )
     assert saver.applies_to(DatasetDict)
     assert saver.applies_to(Dataset)
+
+
+def test_hfds_parquet_saver_buffer():
+    buffer = io.BytesIO()
+    saver = huggingface_extensions.HuggingFaceDSParquetSaver(buffer)
+    metadata = saver.save_data(Dataset.from_dict({"a": [1, 2, 3]}))
+
+    assert buffer.getvalue().startswith(b"PAR1")
+    assert metadata["file_metadata"] == {}
+    assert metadata["dataset_metadata"]["rows"] == 3
 
 
 def test_hfds_lancedb_saver(tmp_path: pathlib.Path):
