@@ -586,6 +586,19 @@ class parameterized_inputs(parameterize_sources):
     pass
 
 
+def _extract_column(node_name: str, column: str, /, **kwargs) -> Any:
+    df = kwargs[node_name]
+    if column not in df:
+        raise base.InvalidDecoratorException(
+            f"No such column: {column} produced by {node_name}. It only produced {str(df.columns)}"
+        )
+    return registry.get_column(df, column)
+
+
+async def _extract_column_async(node_name: str, column: str, /, **kwargs) -> Any:
+    return _extract_column(node_name, column, **kwargs)
+
+
 class extract_columns(base.SingleNodeNodeTransformer):
     def __init__(self, *columns: tuple[str, str] | str, fill_with: Any = None):
         """Constructor for a modifier that expands a single function into the following nodes:
@@ -633,83 +646,45 @@ class extract_columns(base.SingleNodeNodeTransformer):
         """
         extract_columns.validate_return_type(fn)
 
+    def _fill_missing_columns(self, df: Any) -> Any:
+        for column in self.columns:
+            name = column[0] if isinstance(column, tuple) else column
+            if name not in df:
+                registry.fill_with_scalar(df, name, self.fill_with)
+                assert name in df
+        return df
+
+    def _generate_frame(self, fn: Callable, /, *args, **kwargs) -> Any:
+        return self._fill_missing_columns(fn(*args, **kwargs))
+
+    async def _generate_frame_async(self, fn: Callable, /, *args, **kwargs) -> Any:
+        return self._fill_missing_columns(await fn(*args, **kwargs))
+
     def transform_node(
         self, node_: node.Node, config: dict[str, Any], fn: Callable
     ) -> Collection[node.Node]:
-        """For each column to extract, output a node that extracts that column. Also, output the original dataframe
-        generator.
-        :param node_: Node to transform
-        :param config: Config to use
-        :param fn: Function to extract columns from. Must output a dataframe.
-        :return: A collection of nodes --
-                one for the original dataframe generator, and another for each column to extract.
-        """
+        """Return the dataframe producer and a node for each requested column."""
         fn = node_.callable
-        base_doc = node_.documentation
-        # columns can be passed as (name, doc) tuples -- only the name is a column in the dataframe
-        column_names = [col[0] if isinstance(col, tuple) else col for col in self.columns]
+        is_async = inspect.iscoroutinefunction(fn)
+        if self.fill_with is not None:
+            generator = self._generate_frame_async if is_async else self._generate_frame
+            fn = functools.partial(generator, fn)
 
-        # if fn is an async function
-        if inspect.iscoroutinefunction(fn):
-
-            async def df_generator(*args, **kwargs) -> Any:
-                df_generated = await fn(*args, **kwargs)
-                if self.fill_with is not None:
-                    for col in column_names:
-                        if col not in df_generated:
-                            registry.fill_with_scalar(df_generated, col, self.fill_with)
-                            assert col in df_generated
-                return df_generated
-
-        else:
-
-            def df_generator(*args, **kwargs) -> Any:
-                df_generated = fn(*args, **kwargs)
-                if self.fill_with is not None:
-                    for col in column_names:
-                        if col not in df_generated:
-                            registry.fill_with_scalar(df_generated, col, self.fill_with)
-                            assert col in df_generated
-                return df_generated
-
-        output_nodes = [node_.copy_with(callabl=df_generator)]
+        extractor = _extract_column_async if is_async else _extract_column
+        output_nodes = [node_.copy_with(callabl=fn)]
         output_type = node_.type
         series_type = registry.get_column_type_from_df_type(output_type)
         for column in self.columns:
-            doc_string = base_doc  # default doc string of base function.
-            if isinstance(column, tuple):  # Expand tuple into constituents
+            doc_string = node_.documentation
+            if isinstance(column, tuple):
                 column, doc_string = column
-
-            if inspect.iscoroutinefunction(fn):
-
-                async def extractor_fn(column_to_extract: str = column, **kwargs) -> Any:
-                    df = kwargs[node_.name]
-                    if column_to_extract not in df:
-                        raise base.InvalidDecoratorException(
-                            f"No such column: {column_to_extract} produced by {node_.name}. "
-                            f"It only produced {str(df.columns)}"
-                        )
-                    return registry.get_column(df, column_to_extract)
-
-            else:
-
-                def extractor_fn(
-                    column_to_extract: str = column, **kwargs
-                ) -> Any:  # avoiding problems with closures
-                    df = kwargs[node_.name]
-                    if column_to_extract not in df:
-                        raise base.InvalidDecoratorException(
-                            f"No such column: {column_to_extract} produced by {node_.name}. "
-                            f"It only produced {str(df.columns)}"
-                        )
-                    return registry.get_column(df, column_to_extract)
 
             output_nodes.append(
                 node.Node(
                     column,
                     series_type,
                     doc_string,
-                    extractor_fn,
+                    functools.partial(extractor, node_.name, column),
                     input_types={node_.name: output_type},
                     tags=node_.tags.copy(),
                 )
