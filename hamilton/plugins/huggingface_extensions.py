@@ -105,7 +105,8 @@ class HuggingFaceDSLoader(DataLoader):
         ds = load_dataset(self.path, **self._get_loading_kwargs())
         is_dataset = isinstance(ds, Dataset)
         f_meta = {"path": self.path}
-        ds_meta = {"rows": ds.num_rows, "columns": ds.column_names}
+        # streaming datasets are read lazily, so their number of rows isn't known
+        ds_meta = {"rows": getattr(ds, "num_rows", None), "columns": ds.column_names}
         if is_dataset:
             ds_meta["size_in_bytes"] = ds.size_in_bytes
             ds_meta["features"] = ds.features.to_dict()
@@ -149,7 +150,8 @@ class HuggingFaceDSParquetSaver(DataSaver):
         is_dataset = isinstance(ds, Dataset)
         ds.to_parquet(self.path_or_buf, **self._get_saving_kwargs())
         ds_meta = {
-            "rows": ds.num_rows,
+            # streaming datasets are read lazily, so their number of rows isn't known
+            "rows": getattr(ds, "num_rows", None),
             "columns": ds.column_names,
         }
         if is_dataset:
