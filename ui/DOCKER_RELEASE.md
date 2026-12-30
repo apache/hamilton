@@ -224,9 +224,10 @@ the ASF.
 
 ## Quick Start
 
-Frontend:
+Frontend (set `REACT_APP_API_URL` to the backend URL reachable from the container):
 ```bash
-docker run -p 8242:8242 apache/hamilton-ui-frontend:latest
+docker run -p 8242:8242 -e REACT_APP_API_URL="${REACT_APP_API_URL:?Set the backend URL}" \
+  apache/hamilton-ui-frontend:latest
 ```
 
 Backend (requires PostgreSQL):
