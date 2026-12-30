@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Protocol
+from typing import Generic, Protocol, TypeVar
 
 import pytest
 
@@ -64,6 +64,35 @@ def test_noedge_input_type_checking_with_protocol_that_is_not_runtime_checkable(
         .build()
     )
     assert dr.execute(["content"]) == {"content": "data"}
+
+
+def test_bare_generic_producer_rejected_for_unrelated_protocol_by_default():
+    T = TypeVar("T")
+
+    class Packet(Generic[T]):
+        pass
+
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    def reader() -> Packet:
+        return Packet()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    module = ad_hoc_utils.create_temporary_module(reader, content)
+
+    with pytest.raises(ValueError, match="content is expecting reader"):
+        driver.Builder().with_modules(module).build()
+
+    dr = (
+        driver.Builder()
+        .with_modules(module)
+        .with_adapters(default.NoEdgeAndInputTypeChecking())
+        .build()
+    )
+    assert dr is not None
 
 
 def test_function_input_output_type_checker_handles_pep604_union_of_generics():
