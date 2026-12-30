@@ -48,6 +48,10 @@ class SomeTypedDict(typing.TypedDict):
     key: int
 
 
+class InheritsProtocol(NotRuntimeCheckable):
+    pass
+
+
 custom_type = typing.TypeVar("FOOBAR")
 
 
@@ -181,6 +185,10 @@ def test_validate_types_sad(type_):
         (X, NotRuntimeCheckable, False),
         (X, HasNonMethodMember, False),
         (dict, SomeTypedDict, False),
+        # but a class is still a subclass of itself and of what it inherits from
+        (NotRuntimeCheckable, NotRuntimeCheckable, True),
+        (InheritsProtocol, NotRuntimeCheckable, True),
+        (SomeTypedDict, SomeTypedDict, True),
     ],
 )
 def test__safe_subclass(candidate, type_, expected):

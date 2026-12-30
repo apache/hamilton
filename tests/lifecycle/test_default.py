@@ -95,6 +95,25 @@ def test_bare_generic_producer_rejected_for_unrelated_protocol_by_default():
     assert dr is not None
 
 
+def test_class_that_inherits_from_protocol_accepted_by_default():
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    class FileReader(Reader):
+        def read(self) -> str:
+            return "data"
+
+    def reader() -> FileReader:
+        return FileReader()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    module = ad_hoc_utils.create_temporary_module(reader, content)
+    dr = driver.Builder().with_modules(module).build()
+    assert dr.execute(["content"]) == {"content": "data"}
+
+
 def test_function_input_output_type_checker_handles_pep604_union_of_generics():
     def evens(n: int) -> list[int] | None:
         return [i * 2 for i in range(n)] if n else None
