@@ -548,6 +548,16 @@ string <code class="docutils literal notranslate"><span class="pre">&quot;1&quot
 </dd></dl>
 
 <dl class="py function">
+<dt class="sig sig-object py" id="hamilton.caching.fingerprinting.hash_enum">
+<span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_enum</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">depth</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="../../../_modules/hamilton/caching/fingerprinting/#hash_enum"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#hamilton.caching.fingerprinting.hash_enum" title="Link to this definition">¶</a></dt>
+<dd><p>Hash the class, the name, the value and any other attribute or slot of an enum member.</p>
+<p>The base case can’t do this because <cite>__objclass__</cite> holds the class itself, which is
+unhashable. <cite>_sort_order_</cite> is only the position of the member, and <cite>_inverted_</cite> appears
+on a flag once <code class="docutils literal notranslate"><span class="pre">~</span></code> was used on it.</p>
+<p>Members that are also an int or a str, such as <code class="docutils literal notranslate"><span class="pre">IntEnum</span></code>, use <a class="reference internal" href="#hamilton.caching.fingerprinting.hash_primitive" title="hamilton.caching.fingerprinting.hash_primitive"><code class="xref py py-func docutils literal notranslate"><span class="pre">hash_primitive()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py function">
 <dt class="sig sig-object py" id="hamilton.caching.fingerprinting.hash_mapping">
 <span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_mapping</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span></em>, <em class="sig-param"><span class="keyword-only-separator o"><abbr title="Keyword-only parameters separator (PEP 3102)"><span class="pre">*</span></abbr></span></em>, <em class="sig-param"><span class="n"><span class="pre">ignore_order</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">depth</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span><a class="reference internal" href="../../../_modules/hamilton/caching/fingerprinting/#hash_mapping"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#hamilton.caching.fingerprinting.hash_mapping" title="Link to this definition">¶</a></dt>
 <dd><p>Hash each key then its value.</p>
@@ -586,9 +596,10 @@ identical bit patterns) would produce identical hashes.</p>
 <dd><p>Hash a pandas DataFrame, Series, or Index via vectorized row hashing.</p>
 <p><code class="docutils literal notranslate"><span class="pre">pandas.util.hash_pandas_object</span></code> computes a uint64 hash per row in a
 single vectorized pass; we hash that buffer in one shot rather than
-iterating over rows in Python. Column names and dtypes (the schema) are
-folded in so that frames carrying identical cell values under different
-schemas do not collide.</p>
+iterating over rows in Python. The names and dtypes of the columns and of
+the index (the schema) are folded in so that frames carrying identical cell
+values under different schemas do not collide. So are the <code class="docutils literal notranslate"><span class="pre">attrs</span></code>, and an
+object with <code class="docutils literal notranslate"><span class="pre">attrs</span></code> that can’t be hashed has no fingerprint.</p>
 <p>The hash is order-sensitive: reordering rows changes the per-row hash
 buffer and therefore the fingerprint.</p>
 </dd></dl>
@@ -627,6 +638,8 @@ not collide.</p>
 and hash it.</p>
 <p>While <cite>.__repr__()</cite> might not be implemented for all classes, the function
 <cite>repr()</cite> will handle it, along with exceptions, to always return a value.</p>
+<p>A representation such as <code class="docutils literal notranslate"><span class="pre">&lt;_io.StringIO</span> <span class="pre">object</span> <span class="pre">at</span> <span class="pre">0x7f00&gt;</span></code> only has the memory address,
+which the next object can get as well. Such an object is unhashable.</p>
 <p>Primitive type returns a hash and doesn’t have to handle depth.</p>
 </dd></dl>
 
@@ -671,6 +684,8 @@ same.</p>
 <span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_value</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span></dt>
 <dt class="sig sig-object py">
 <span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_value</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span></dt>
+<dt class="sig sig-object py">
+<span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_value</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Enum</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">depth</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span></dt>
 <dt class="sig sig-object py">
 <span class="sig-prename descclassname"><span class="pre">hamilton.caching.fingerprinting.</span></span><span class="sig-name descname"><span class="pre">hash_value</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">obj</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bytes</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">str</span></span></span></dt>
 <dt class="sig sig-object py">
@@ -778,6 +793,7 @@ object (recursive).</p>
             <ul>
 <li><a class="reference internal" href="#">Data versioning</a><ul>
 <li><a class="reference internal" href="#hamilton.caching.fingerprinting.hash_bytes"><code class="docutils literal notranslate"><span class="pre">hash_bytes()</span></code></a></li>
+<li><a class="reference internal" href="#hamilton.caching.fingerprinting.hash_enum"><code class="docutils literal notranslate"><span class="pre">hash_enum()</span></code></a></li>
 <li><a class="reference internal" href="#hamilton.caching.fingerprinting.hash_mapping"><code class="docutils literal notranslate"><span class="pre">hash_mapping()</span></code></a></li>
 <li><a class="reference internal" href="#hamilton.caching.fingerprinting.hash_none"><code class="docutils literal notranslate"><span class="pre">hash_none()</span></code></a></li>
 <li><a class="reference internal" href="#hamilton.caching.fingerprinting.hash_numpy_array"><code class="docutils literal notranslate"><span class="pre">hash_numpy_array()</span></code></a></li>

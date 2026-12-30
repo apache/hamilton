@@ -798,7 +798,6 @@ s=d.getElementsByTagName('script')[0];
         <span class="c1"># attributes populated at execution time</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">run_ids</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_fn_graphs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">FunctionGraph</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># {run_id: graph}</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_data_savers</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Collection</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># {run_id: list[node_name]}</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_data_loaders</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Collection</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>  <span class="c1"># {run_id: list[node_name]}</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">behaviors</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span>
             <span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CachingBehavior</span><span class="p">]</span>
@@ -1559,9 +1558,6 @@ s=d.getElementsByTagName('script')[0];
 
                 <span class="bp">self</span><span class="o">.</span><span class="n">_data_loaders</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">main_node</span><span class="p">)</span>
 
-            <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hamilton.data_saver"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">_data_savers</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">name</span><span class="p">)</span>
-
         <span class="k">return</span> <span class="n">behaviors</span></div>
 
 
@@ -1685,10 +1681,8 @@ s=d.getElementsByTagName('script')[0];
         <span class="bp">self</span><span class="o">.</span><span class="n">code_versions</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">resolve_code_versions</span><span class="p">(</span>
             <span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">,</span> <span class="n">final_vars</span><span class="o">=</span><span class="n">final_vars</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">,</span> <span class="n">overrides</span><span class="o">=</span><span class="n">overrides</span>
         <span class="p">)</span>
-        <span class="c1"># the empty `._data_loaders` and `._data_savers` need to be instantiated before calling</span>
-        <span class="c1"># `self.resolve_behaviors` because it appends to them</span>
+        <span class="c1"># resolve_behaviors collects data loaders for this run.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_data_loaders</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_data_savers</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">behaviors</span><span class="p">[</span><span class="n">run_id</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">resolve_behaviors</span><span class="p">(</span><span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">)</span>
 
         <span class="c1"># final vars are logged to be retrieved by the ``.view_run()`` method</span>
@@ -1859,13 +1853,6 @@ s=d.getElementsByTagName('script')[0];
 
                 <span class="n">data_version</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_version_data</span><span class="p">(</span><span class="n">node_name</span><span class="o">=</span><span class="n">node_name</span><span class="p">,</span> <span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">,</span> <span class="n">result</span><span class="o">=</span><span class="n">result</span><span class="p">)</span>
 
-                <span class="c1"># nodes collected in `._data_savers` return a dictionary of metadata</span>
-                <span class="c1"># this metadata often includes a timestamp, leading to an unstable hash.</span>
-                <span class="c1"># we do not version nor store the metadata. This node is executed for its</span>
-                <span class="c1"># external effect of saving a file</span>
-                <span class="k">if</span> <span class="n">node_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_savers</span><span class="p">[</span><span class="n">run_id</span><span class="p">]:</span>
-                    <span class="n">data_version</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">node_name</span><span class="si">}</span><span class="s2">__metadata"</span>
-
                 <span class="bp">self</span><span class="o">.</span><span class="n">_set_memory_metadata</span><span class="p">(</span>
                     <span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">,</span> <span class="n">node_name</span><span class="o">=</span><span class="n">node_name</span><span class="p">,</span> <span class="n">task_id</span><span class="o">=</span><span class="n">task_id</span><span class="p">,</span> <span class="n">data_version</span><span class="o">=</span><span class="n">data_version</span>
                 <span class="p">)</span>
@@ -1886,6 +1873,12 @@ s=d.getElementsByTagName('script')[0];
             <span class="n">need_to_compute_node</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="k">elif</span> <span class="n">data_version</span> <span class="o">==</span> <span class="n">fingerprinting</span><span class="o">.</span><span class="n">UNHASHABLE</span><span class="p">:</span>
             <span class="c1"># must execute: the retrieved data_version is UNHASHABLE, therefore it isn't stored.</span>
+            <span class="n">need_to_compute_node</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="k">elif</span> <span class="p">(</span>
+            <span class="n">node_</span><span class="o">.</span><span class="n">tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hamilton.data_saver"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">True</span>
+            <span class="ow">and</span> <span class="n">data_version</span> <span class="o">==</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">node_name</span><span class="si">}</span><span class="s2">__metadata"</span>
+        <span class="p">):</span>
+            <span class="c1"># Legacy saver entries shared one stored result across all inputs.</span>
             <span class="n">need_to_compute_node</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">result_store</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">data_version</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">False</span><span class="p">:</span>
             <span class="c1"># must execute: data_version retrieved, but result store can't find result</span>
@@ -1939,13 +1932,6 @@ s=d.getElementsByTagName('script')[0];
                 <span class="n">result</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 
             <span class="n">data_version</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_version_data</span><span class="p">(</span><span class="n">node_name</span><span class="o">=</span><span class="n">node_name</span><span class="p">,</span> <span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">,</span> <span class="n">result</span><span class="o">=</span><span class="n">result</span><span class="p">)</span>
-
-            <span class="c1"># nodes collected in `._data_savers` return a dictionary of metadata</span>
-            <span class="c1"># this metadata often includes a timestamp, leading to an unstable hash.</span>
-            <span class="c1"># we do not version nor store the metadata. This node is executed for its</span>
-            <span class="c1"># external effect of saving a file</span>
-            <span class="k">if</span> <span class="n">node_name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_savers</span><span class="p">[</span><span class="n">run_id</span><span class="p">]:</span>
-                <span class="n">data_version</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">node_name</span><span class="si">}</span><span class="s2">__metadata"</span>
 
             <span class="bp">self</span><span class="o">.</span><span class="n">_set_memory_metadata</span><span class="p">(</span>
                 <span class="n">run_id</span><span class="o">=</span><span class="n">run_id</span><span class="p">,</span> <span class="n">node_name</span><span class="o">=</span><span class="n">node_name</span><span class="p">,</span> <span class="n">task_id</span><span class="o">=</span><span class="n">task_id</span><span class="p">,</span> <span class="n">data_version</span><span class="o">=</span><span class="n">data_version</span>

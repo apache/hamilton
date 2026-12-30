@@ -586,6 +586,131 @@ s=d.getElementsByTagName('script')[0];
 
 </dd></dl>
 
+<section id="observing-saver-outcomes">
+<h2>Observing saver outcomes<a class="headerlink" href="#observing-saver-outcomes" title="Link to this heading">¶</a></h2>
+<p>With a synchronous <a class="reference internal" href="../../drivers/Driver/#hamilton.driver.Driver" title="hamilton.driver.Driver"><code class="xref py py-class docutils literal notranslate"><span class="pre">Driver</span></code></a>, implement
+<code class="docutils literal notranslate"><span class="pre">run_after_node_execution</span></code> to observe the outcome of a saver node, a node
+declared to save or return data. Register the hook with
+<a class="reference internal" href="../../drivers/Driver/#hamilton.driver.Builder.with_adapters" title="hamilton.driver.Builder.with_adapters"><code class="xref py py-meth docutils literal notranslate"><span class="pre">with_adapters()</span></code></a>. Select callbacks whose
+<code class="docutils literal notranslate"><span class="pre">node_tags.get(&quot;hamilton.data_saver&quot;)</span> <span class="pre">is</span> <span class="pre">True</span></code> and use the full <code class="docutils literal notranslate"><span class="pre">node_name</span></code>
+as the saver’s ID. At the top level, <code class="docutils literal notranslate"><span class="pre">&#64;save_to</span></code> uses the configured
+<code class="docutils literal notranslate"><span class="pre">output_name_</span></code> when supplied. An <code class="docutils literal notranslate"><span class="pre">&#64;datasaver()</span></code> uses the name of the node
+created for the decorated function. A <code class="docutils literal notranslate"><span class="pre">to.*</span></code> materializer added with
+<code class="docutils literal notranslate"><span class="pre">Builder.with_materializers()</span></code> uses the configured <code class="docutils literal notranslate"><span class="pre">id</span></code>. A saver inside
+a <a class="reference internal" href="../../decorators/subdag/"><span class="doc">reusable subgraph</span></a> includes that
+subgraph’s namespace in its name, for example <code class="docutils literal notranslate"><span class="pre">batch.orders_export</span></code>.
+Several savers can share an upstream node and still have different IDs.
+An ordinary node can also return a dictionary that looks like saver metadata,
+so filter by tag.</p>
+<p>This example requests an orders export while leaving a separate audit export
+outside the requested nodes’ dependencies. It then requests the orders export
+again, this time with a destination whose parent directory does not exist.
+The observer reports the node outcome, while the file checks verify the local
+side effects.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tempfile</span><span class="w"> </span><span class="kn">import</span> <span class="n">TemporaryDirectory</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton</span><span class="w"> </span><span class="kn">import</span> <span class="n">driver</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.ad_hoc_utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_temporary_module</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.function_modifiers</span><span class="w"> </span><span class="kn">import</span> <span class="n">datasaver</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.io.materialization</span><span class="w"> </span><span class="kn">import</span> <span class="n">to</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.lifecycle</span><span class="w"> </span><span class="kn">import</span> <span class="n">NodeExecutionHook</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">SaverObserver</span><span class="p">(</span><span class="n">NodeExecutionHook</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">run_before_node_execution</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">pass</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">run_after_node_execution</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">node_name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+        <span class="n">node_tags</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
+        <span class="n">success</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+        <span class="n">error</span><span class="p">:</span> <span class="ne">Exception</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">result</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+        <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">node_tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hamilton.data_saver"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">node_name</span><span class="p">,</span> <span class="n">success</span><span class="p">,</span> <span class="n">error</span><span class="p">,</span> <span class="n">result</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">orders</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="k">return</span> <span class="s2">"order-1</span><span class="se">\n</span><span class="s2">"</span>
+
+
+<span class="nd">@datasaver</span><span class="p">()</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">orders_export</span><span class="p">(</span><span class="n">orders</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">orders_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+    <span class="n">Path</span><span class="p">(</span><span class="n">orders_path</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="n">orders</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="p">{</span><span class="s2">"path"</span><span class="p">:</span> <span class="n">orders_path</span><span class="p">}</span>
+
+
+<span class="k">with</span> <span class="n">TemporaryDirectory</span><span class="p">()</span> <span class="k">as</span> <span class="n">directory</span><span class="p">:</span>
+    <span class="n">orders_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"orders.txt"</span>
+    <span class="n">audit_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"audit.txt"</span>
+    <span class="n">dr</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">driver</span><span class="o">.</span><span class="n">Builder</span><span class="p">()</span>
+        <span class="o">.</span><span class="n">with_modules</span><span class="p">(</span><span class="n">create_temporary_module</span><span class="p">(</span><span class="n">orders</span><span class="p">,</span> <span class="n">orders_export</span><span class="p">))</span>
+        <span class="o">.</span><span class="n">with_materializers</span><span class="p">(</span>
+            <span class="n">to</span><span class="o">.</span><span class="n">file</span><span class="p">(</span><span class="nb">id</span><span class="o">=</span><span class="s2">"audit_export"</span><span class="p">,</span> <span class="n">dependencies</span><span class="o">=</span><span class="p">[</span><span class="s2">"orders"</span><span class="p">],</span> <span class="n">path</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">audit_path</span><span class="p">))</span>
+        <span class="p">)</span>
+        <span class="o">.</span><span class="n">with_adapters</span><span class="p">(</span><span class="n">SaverObserver</span><span class="p">())</span>
+        <span class="o">.</span><span class="n">build</span><span class="p">()</span>
+    <span class="p">)</span>
+
+    <span class="n">dr</span><span class="o">.</span><span class="n">execute</span><span class="p">([</span><span class="s2">"orders_export"</span><span class="p">],</span> <span class="n">inputs</span><span class="o">=</span><span class="p">{</span><span class="s2">"orders_path"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">orders_path</span><span class="p">)})</span>
+    <span class="k">assert</span> <span class="n">orders_path</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"order-1</span><span class="se">\n</span><span class="s2">"</span>
+    <span class="k">assert</span> <span class="ow">not</span> <span class="n">audit_path</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span>
+
+    <span class="n">missing_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"missing"</span> <span class="o">/</span> <span class="s2">"orders.txt"</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">dr</span><span class="o">.</span><span class="n">execute</span><span class="p">([</span><span class="s2">"orders_export"</span><span class="p">],</span> <span class="n">inputs</span><span class="o">=</span><span class="p">{</span><span class="s2">"orders_path"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">missing_path</span><span class="p">)})</span>
+    <span class="k">except</span> <span class="ne">FileNotFoundError</span><span class="p">:</span>
+        <span class="k">assert</span> <span class="ow">not</span> <span class="n">missing_path</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"Expected the saver to raise FileNotFoundError"</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Expected observations are <code class="docutils literal notranslate"><span class="pre">orders_export</span></code> with <code class="docutils literal notranslate"><span class="pre">success=True</span></code>,
+<code class="docutils literal notranslate"><span class="pre">error=None</span></code>, and the returned path dictionary, followed by
+<code class="docutils literal notranslate"><span class="pre">orders_export</span></code> with <code class="docutils literal notranslate"><span class="pre">success=False</span></code>, a <code class="docutils literal notranslate"><span class="pre">FileNotFoundError</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">result=None</span></code>. There is no callback for <code class="docutils literal notranslate"><span class="pre">audit_export</span></code> in either run.
+In application code, define the dataflow functions in a module and pass that
+module to <code class="docutils literal notranslate"><span class="pre">with_modules</span></code>.</p>
+<section id="what-the-callback-tells-you">
+<h3>What the callback tells you<a class="headerlink" href="#what-the-callback-tells-you" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p>When node execution returns normally, the after-hook receives
+<code class="docutils literal notranslate"><span class="pre">success=True</span></code> and the value returned by the saver or execution adapter.
+Saver metadata has a saver-specific format. The node ID identifies the
+graph node, and determining the storage destination requires knowledge of
+that saver.</p></li>
+<li><p>A custom saver should raise an <code class="docutils literal notranslate"><span class="pre">Exception</span></code> subclass to signal failure.
+If that exception escapes node execution, the after-hook receives
+<code class="docutils literal notranslate"><span class="pre">success=False</span></code>, the exception in <code class="docutils literal notranslate"><span class="pre">error</span></code>, and <code class="docutils literal notranslate"><span class="pre">result=None</span></code>. The
+exception propagates to the caller if the after-hooks return normally.
+A failing after-hook can replace the saver exception. Side effects can
+already have occurred before the saver raised.</p></li>
+<li><p>An interruption such as <code class="docutils literal notranslate"><span class="pre">KeyboardInterrupt</span></code> can leave the callback with
+<code class="docutils literal notranslate"><span class="pre">success=True</span></code>, <code class="docutils literal notranslate"><span class="pre">error=None</span></code>, and <code class="docutils literal notranslate"><span class="pre">result=None</span></code> while the interruption
+propagates. Use the outcome of <code class="docutils literal notranslate"><span class="pre">Driver.execute()</span></code> to determine whether the
+whole run succeeded.</p></li>
+<li><p>An <code class="docutils literal notranslate"><span class="pre">InMemoryResult</span></code> saver (<code class="docutils literal notranslate"><span class="pre">to.memory</span></code>) can return data and report
+success without writing it. A <a class="reference internal" href="../../../concepts/caching/"><span class="doc">cache hit</span></a> for a
+saver configured to reuse results can report success with metadata from
+a previous execution. To establish a fresh or durable write, use evidence
+from the saver or storage system that provides the guarantee you need.
+Older caches used a shared result for each saver across all its inputs.
+The first lookup of each entry saved in that format executes the saver again.</p></li>
+<li><p>Requesting an output selects a node and its dependencies. A saver outside
+that selection is skipped. Passing a saver value through <code class="docutils literal notranslate"><span class="pre">overrides</span></code>
+supplies the result directly and bypasses the saver and its hooks.
+Overriding only the data it consumes still lets a requested saver run
+using that replacement data.</p></li>
+</ul>
+</section>
+</section>
 </section>
 
         </article>
@@ -662,6 +787,10 @@ s=d.getElementsByTagName('script')[0];
 <li><a class="reference internal" href="#hamilton.lifecycle.api.NodeExecutionHook.pre_node_execute"><code class="docutils literal notranslate"><span class="pre">NodeExecutionHook.pre_node_execute()</span></code></a></li>
 <li><a class="reference internal" href="#hamilton.lifecycle.api.NodeExecutionHook.run_after_node_execution"><code class="docutils literal notranslate"><span class="pre">NodeExecutionHook.run_after_node_execution()</span></code></a></li>
 <li><a class="reference internal" href="#hamilton.lifecycle.api.NodeExecutionHook.run_before_node_execution"><code class="docutils literal notranslate"><span class="pre">NodeExecutionHook.run_before_node_execution()</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#observing-saver-outcomes">Observing saver outcomes</a><ul>
+<li><a class="reference internal" href="#what-the-callback-tells-you">What the callback tells you</a></li>
 </ul>
 </li>
 </ul>

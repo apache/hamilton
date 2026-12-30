@@ -623,7 +623,6 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">        :param final_vars: Variables we want</span>
 <span class="sd">        :param overrides: Overrides --- these short-circuit computation</span>
 <span class="sd">        :param inputs: Inputs to the Graph.</span>
-<span class="sd">        :param adapter: Adapter to use for execution (optional).</span>
 <span class="sd">        :param run_id: Run ID for the DAG run.</span>
 <span class="sd">        :return: The output of the final variables, in dictionary form.</span>
 <span class="sd">        """</span>
@@ -635,7 +634,7 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">        Some executors allow API constructs that others do not support</span>
 <span class="sd">        (such as Parallelizable[]/Collect[])</span>
 
-<span class="sd">        :param fg: Graph to execute</span>
+<span class="sd">        :param nodes_to_execute: Nodes that will be executed</span>
 <span class="sd">        :return: Whether or not the executor can execute the graph.</span>
 <span class="sd">        """</span>
         <span class="k">pass</span>
@@ -723,7 +722,7 @@ s=d.getElementsByTagName('script')[0];
 
 <span class="sd">        :param execution_manager: Utility to assign task executors to node groups</span>
 <span class="sd">        :param grouping_strategy: Utility to group nodes into tasks</span>
-<span class="sd">        :param result_builder: Utility to build the final result"""</span>
+<span class="sd">        :param adapter: Adapter to use for execution"""</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">execution_manager</span> <span class="o">=</span> <span class="n">execution_manager</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">grouping_strategy</span> <span class="o">=</span> <span class="n">grouping_strategy</span>
@@ -2473,9 +2472,9 @@ s=d.getElementsByTagName('script')[0];
 <div class="viewcode-block" id="Builder.with_adapters">
 <a class="viewcode-back" href="../../../reference/drivers/Driver/#hamilton.driver.Builder.with_adapters">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">with_adapters</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">adapters</span><span class="p">:</span> <span class="n">lifecycle_base</span><span class="o">.</span><span class="n">LifecycleAdapter</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Sets the adapter to use.</span>
+<span class="w">        </span><span class="sd">"""Sets the adapters to use.</span>
 
-<span class="sd">        :param adapter: Adapter to use.</span>
+<span class="sd">        :param adapters: Adapters to use.</span>
 <span class="sd">        :return: self</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">adapter</span><span class="p">,</span> <span class="n">HamiltonCacheAdapter</span><span class="p">)</span> <span class="k">for</span> <span class="n">adapter</span> <span class="ow">in</span> <span class="n">adapters</span><span class="p">):</span>
@@ -2677,7 +2676,7 @@ s=d.getElementsByTagName('script')[0];
     <span class="k">def</span><span class="w"> </span><span class="nf">with_grouping_strategy</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grouping_strategy</span><span class="p">:</span> <span class="n">grouping</span><span class="o">.</span><span class="n">GroupingStrategy</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Self</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Sets a node grouper, which tells the driver how to group nodes into tasks for execution.</span>
 
-<span class="sd">        :param node_grouper: Node grouper to use.</span>
+<span class="sd">        :param grouping_strategy: Grouping strategy to use.</span>
 <span class="sd">        :return: self</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_require_v2</span><span class="p">(</span><span class="s2">"Cannot set grouping strategy without first enabling the V2 Driver"</span><span class="p">)</span>

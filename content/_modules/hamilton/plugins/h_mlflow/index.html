@@ -534,12 +534,15 @@ s=d.getElementsByTagName('script')[0];
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pickle</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Mapping</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">mlflow</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">mlflow.data</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">hamilton</span><span class="w"> </span><span class="kn">import</span> <span class="n">graph_types</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.io.default_data_loaders</span><span class="w"> </span><span class="kn">import</span> <span class="n">InMemoryResult</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.io.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_path_from_metadata</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.lifecycle</span><span class="w"> </span><span class="kn">import</span> <span class="n">GraphConstructionHook</span><span class="p">,</span> <span class="n">GraphExecutionHook</span><span class="p">,</span> <span class="n">NodeExecutionHook</span>
 
 <span class="c1"># silence odd ongoing MLFlow issue that spams warnings</span>
@@ -564,17 +567,6 @@ s=d.getElementsByTagName('script')[0];
 
 
 <span class="n">logger</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
-
-
-<span class="k">def</span><span class="w"> </span><span class="nf">get_path_from_metadata</span><span class="p">(</span><span class="n">metadata</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Retrieve the `path` attribute from DataSaver output metadata"""</span>
-    <span class="n">path</span> <span class="o">=</span> <span class="kc">None</span>
-    <span class="k">if</span> <span class="s2">"path"</span> <span class="ow">in</span> <span class="n">metadata</span><span class="p">:</span>
-        <span class="n">path</span> <span class="o">=</span> <span class="n">metadata</span><span class="p">[</span><span class="s2">"path"</span><span class="p">]</span>
-    <span class="k">elif</span> <span class="s2">"file_metadata"</span> <span class="ow">in</span> <span class="n">metadata</span><span class="p">:</span>
-        <span class="n">path</span> <span class="o">=</span> <span class="n">metadata</span><span class="p">[</span><span class="s2">"file_metadata"</span><span class="p">][</span><span class="s2">"path"</span><span class="p">]</span>
-
-    <span class="k">return</span> <span class="n">path</span>
 
 
 <span class="c1"># NOTE `mlflow.client.MLFlowClient` is preferred to top-level `mlflow.` methods in MLFlowTracker</span>
@@ -727,12 +719,20 @@ s=d.getElementsByTagName('script')[0];
         <span class="n">node_tags</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span>
         <span class="n">node_kwargs</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span>
         <span class="n">result</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+        <span class="n">success</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Log materializers and final vars as artifacts"""</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">success</span><span class="p">:</span>
+            <span class="k">return</span>
+
         <span class="c1"># log DataSavers as artifacts</span>
         <span class="c1"># TODO refactor if/else as `handle_materializers()`</span>
         <span class="k">if</span> <span class="n">node_tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hamilton.data_saver"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">node_tags</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hamilton.data_saver.classname"</span><span class="p">)</span> <span class="o">==</span> <span class="n">InMemoryResult</span><span class="o">.</span><span class="vm">__qualname__</span><span class="p">:</span>
+                <span class="k">return</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">):</span>
+                <span class="k">return</span>
             <span class="c1"># don't log mlflow materializers as artifact since they already create models</span>
             <span class="c1"># instead, use the Materializer metadata to add metadata to registered models</span>
             <span class="k">if</span> <span class="n">node_tags</span><span class="p">[</span><span class="s2">"hamilton.data_saver.sink"</span><span class="p">]</span> <span class="o">==</span> <span class="s2">"mlflow"</span><span class="p">:</span>

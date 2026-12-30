@@ -555,8 +555,10 @@ s=d.getElementsByTagName('script')[0];
 <span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">functools</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Mapping</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Set</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">enum</span><span class="w"> </span><span class="kn">import</span> <span class="n">Enum</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.experimental</span><span class="w"> </span><span class="kn">import</span> <span class="n">h_databackends</span>
@@ -697,9 +699,15 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">    While `.__repr__()` might not be implemented for all classes, the function</span>
 <span class="sd">    `repr()` will handle it, along with exceptions, to always return a value.</span>
 
+<span class="sd">    A representation such as ``&lt;_io.StringIO object at 0x7f00&gt;`` only has the memory address,</span>
+<span class="sd">    which the next object can get as well. Such an object is unhashable.</span>
+
 <span class="sd">    Primitive type returns a hash and doesn't have to handle depth.</span>
 <span class="sd">    """</span>
-    <span class="k">return</span> <span class="n">hash_primitive</span><span class="p">(</span><span class="nb">repr</span><span class="p">(</span><span class="n">obj</span><span class="p">))</span></div>
+    <span class="n">representation</span> <span class="o">=</span> <span class="nb">repr</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">re</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="sa">r</span><span class="s2">" at 0x[0-9a-fA-F]+"</span><span class="p">,</span> <span class="n">representation</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">UNHASHABLE</span>
+    <span class="k">return</span> <span class="n">hash_primitive</span><span class="p">(</span><span class="n">representation</span><span class="p">)</span></div>
 
 
 
@@ -721,6 +729,35 @@ s=d.getElementsByTagName('script')[0];
 <span class="sd">    Primitive type returns a hash and doesn't have to handle depth.</span>
 <span class="sd">    """</span>
     <span class="k">return</span> <span class="n">_hash_bytes</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">"</span><span class="o">.</span><span class="n">encode</span><span class="p">())</span></div>
+
+
+
+<div class="viewcode-block" id="hash_enum">
+<a class="viewcode-back" href="../../../../reference/caching/data-versioning/#hamilton.caching.fingerprinting.hash_enum">[docs]</a>
+<span class="nd">@hash_value</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">Enum</span><span class="p">)</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">hash_enum</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="n">depth</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Hash the class, the name, the value and any other attribute or slot of an enum member.</span>
+
+<span class="sd">    The base case can't do this because `__objclass__` holds the class itself, which is</span>
+<span class="sd">    unhashable. `_sort_order_` is only the position of the member, and `_inverted_` appears</span>
+<span class="sd">    on a flag once ``~`` was used on it.</span>
+
+<span class="sd">    Members that are also an int or a str, such as ``IntEnum``, use :func:`hash_primitive`.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">depth</span> <span class="o">&gt;</span> <span class="n">MAX_DEPTH</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">UNHASHABLE</span>
+
+    <span class="c1"># the state is a tuple of `__dict__` and the slots if the class or a mixin has `__slots__`</span>
+    <span class="n">state</span> <span class="o">=</span> <span class="nb">object</span><span class="o">.</span><span class="n">__getstate__</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span>
+    <span class="n">parts</span> <span class="o">=</span> <span class="n">state</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">state</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="n">state</span><span class="p">,)</span>
+    <span class="n">skipped</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"__objclass__"</span><span class="p">,</span> <span class="s2">"_sort_order_"</span><span class="p">,</span> <span class="s2">"_inverted_"</span><span class="p">)</span>
+    <span class="n">attributes</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">v</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">parts</span> <span class="k">if</span> <span class="n">part</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">k</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">skipped</span><span class="p">}</span>
+    <span class="n">hashed_attributes</span> <span class="o">=</span> <span class="n">hash_value</span><span class="p">(</span><span class="n">attributes</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="n">depth</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="c1"># See hash_sequence: an unhashable part must not fold into a structural hash.</span>
+    <span class="k">if</span> <span class="n">hashed_attributes</span> <span class="o">==</span> <span class="n">UNHASHABLE</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">UNHASHABLE</span>
+    <span class="bp">cls</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_hash_bytes</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="vm">__module__</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="vm">__qualname__</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">hashed_attributes</span><span class="si">}</span><span class="s2">"</span><span class="o">.</span><span class="n">encode</span><span class="p">())</span></div>
 
 
 
@@ -846,6 +883,28 @@ s=d.getElementsByTagName('script')[0];
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_describe_pandas_values</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Describe the dtype of a pandas Series or Index.</span>
+
+<span class="sd">    Neither ``str(dtype)`` nor the row hashes include the categories, their order, or</span>
+<span class="sd">    whether an object column holds dates, numbers or strings.</span>
+<span class="sd">    """</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+
+    <span class="n">dtype</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">dtype</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dtype</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">CategoricalDtype</span><span class="p">):</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">dtype</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">dtype</span><span class="o">.</span><span class="n">ordered</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">hash_pandas_obj</span><span class="p">(</span><span class="n">dtype</span><span class="o">.</span><span class="n">categories</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">if</span> <span class="n">dtype</span> <span class="o">==</span> <span class="nb">object</span><span class="p">:</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">dtype</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">pd</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">types</span><span class="o">.</span><span class="n">infer_dtype</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_describe_pandas_index</span><span class="p">(</span><span class="n">index</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Describe the names, dtypes (including a time zone) and frequency of an index."""</span>
+    <span class="n">levels</span> <span class="o">=</span> <span class="p">[</span><span class="n">_describe_pandas_values</span><span class="p">(</span><span class="n">level</span><span class="p">)</span> <span class="k">for</span> <span class="n">level</span> <span class="ow">in</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="s2">"levels"</span><span class="p">,</span> <span class="p">[</span><span class="n">index</span><span class="p">])]</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">index</span><span class="o">.</span><span class="n">names</span><span class="p">)</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">levels</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="n">index</span><span class="p">,</span><span class="w"> </span><span class="s1">'freq'</span><span class="p">,</span><span class="w"> </span><span class="kc">None</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+
+
 <div class="viewcode-block" id="hash_pandas_obj">
 <a class="viewcode-back" href="../../../../reference/caching/data-versioning/#hamilton.caching.fingerprinting.hash_pandas_obj">[docs]</a>
 <span class="nd">@hash_value</span><span class="o">.</span><span class="n">register</span><span class="p">(</span><span class="n">h_databackends</span><span class="o">.</span><span class="n">AbstractPandasDataFrame</span><span class="p">)</span>
@@ -855,9 +914,10 @@ s=d.getElementsByTagName('script')[0];
 
 <span class="sd">    ``pandas.util.hash_pandas_object`` computes a uint64 hash per row in a</span>
 <span class="sd">    single vectorized pass; we hash that buffer in one shot rather than</span>
-<span class="sd">    iterating over rows in Python. Column names and dtypes (the schema) are</span>
-<span class="sd">    folded in so that frames carrying identical cell values under different</span>
-<span class="sd">    schemas do not collide.</span>
+<span class="sd">    iterating over rows in Python. The names and dtypes of the columns and of</span>
+<span class="sd">    the index (the schema) are folded in so that frames carrying identical cell</span>
+<span class="sd">    values under different schemas do not collide. So are the ``attrs``, and an</span>
+<span class="sd">    object with ``attrs`` that can't be hashed has no fingerprint.</span>
 
 <span class="sd">    The hash is order-sensitive: reordering rows changes the per-row hash</span>
 <span class="sd">    buffer and therefore the fingerprint.</span>
@@ -870,9 +930,17 @@ s=d.getElementsByTagName('script')[0];
         <span class="c1"># object cells such as list, dict, set or ndarray can't be hashed by pandas</span>
         <span class="k">return</span> <span class="n">UNHASHABLE</span>
     <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span> <span class="s2">"columns"</span><span class="p">):</span>
-        <span class="n">schema</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">obj</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">dtype</span><span class="p">)</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">dtype</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">obj</span><span class="o">.</span><span class="n">dtypes</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span>
+        <span class="n">dtypes</span> <span class="o">=</span> <span class="p">[</span><span class="n">_describe_pandas_values</span><span class="p">(</span><span class="n">column</span><span class="p">)</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">obj</span><span class="o">.</span><span class="n">items</span><span class="p">()]</span>
+        <span class="n">schema</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">obj</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">dtypes</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">_describe_pandas_index</span><span class="p">(</span><span class="n">obj</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
     <span class="k">else</span><span class="p">:</span>
-        <span class="n">schema</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span><span class="w"> </span><span class="s1">'name'</span><span class="p">,</span><span class="w"> </span><span class="kc">None</span><span class="p">)</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">obj</span><span class="o">.</span><span class="n">dtype</span><span class="si">}</span><span class="s2">"</span>
+        <span class="n">schema</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span><span class="w"> </span><span class="s1">'name'</span><span class="p">,</span><span class="w"> </span><span class="kc">None</span><span class="p">)</span><span class="si">}</span><span class="s2">:</span><span class="si">{</span><span class="n">_describe_pandas_values</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+    <span class="c1"># an Index has no index of its own and no attrs</span>
+    <span class="n">schema</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">":</span><span class="si">{</span><span class="n">_describe_pandas_index</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span><span class="w"> </span><span class="s1">'index'</span><span class="p">,</span><span class="w"> </span><span class="n">obj</span><span class="p">))</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">if</span> <span class="n">attrs</span> <span class="o">:=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">obj</span><span class="p">,</span> <span class="s2">"attrs"</span><span class="p">,</span> <span class="kc">None</span><span class="p">):</span>
+        <span class="n">hashed_attrs</span> <span class="o">=</span> <span class="n">hash_value</span><span class="p">(</span><span class="n">attrs</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="n">depth</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">hashed_attrs</span> <span class="o">==</span> <span class="n">UNHASHABLE</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">UNHASHABLE</span>
+        <span class="n">schema</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">":</span><span class="si">{</span><span class="n">hashed_attrs</span><span class="si">}</span><span class="s2">"</span>
     <span class="k">return</span> <span class="n">_hash_bytes</span><span class="p">(</span><span class="n">schema</span><span class="o">.</span><span class="n">encode</span><span class="p">()</span> <span class="o">+</span> <span class="n">row_hashes</span><span class="p">)</span></div>
 
 

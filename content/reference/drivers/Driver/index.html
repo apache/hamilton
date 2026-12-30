@@ -604,10 +604,10 @@ want to have a sense of what it returns.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="hamilton.driver.Builder.with_adapters">
 <span class="sig-name descname"><span class="pre">with_adapters</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">adapters</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">BasePreDoAnythingHook</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseDoCheckEdgeTypesMatch</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseDoValidateInput</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseValidateNode</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseValidateGraph</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostGraphConstruct</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostGraphConstructAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreGraphExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreGraphExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostTaskGroup</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostTaskExpand</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreTaskSubmission</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostTaskReturn</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreTaskExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreTaskExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreNodeExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePreNodeExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseDoNodeExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseDoNodeExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostNodeExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostNodeExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostTaskExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostTaskExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostGraphExecute</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BasePostGraphExecuteAsync</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">BaseDoBuildResult</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Self</span></span></span><a class="reference internal" href="../../../_modules/hamilton/driver/#Builder.with_adapters"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#hamilton.driver.Builder.with_adapters" title="Link to this definition">¶</a></dt>
-<dd><p>Sets the adapter to use.</p>
+<dd><p>Sets the adapters to use.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>adapter</strong> – Adapter to use.</p>
+<dd class="field-odd"><p><strong>adapters</strong> – Adapters to use.</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>self</p>
@@ -713,7 +713,7 @@ or remote_executor are also set</p>
 <dd><p>Sets a node grouper, which tells the driver how to group nodes into tasks for execution.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>node_grouper</strong> – Node grouper to use.</p>
+<dd class="field-odd"><p><strong>grouping_strategy</strong> – Grouping strategy to use.</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>self</p>
@@ -1565,7 +1565,7 @@ well as parallel execution/dynamic spawning of nodes.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>execution_manager</strong> – Utility to assign task executors to node groups</p></li>
 <li><p><strong>grouping_strategy</strong> – Utility to group nodes into tasks</p></li>
-<li><p><strong>result_builder</strong> – Utility to build the final result</p></li>
+<li><p><strong>adapter</strong> – Adapter to use for execution</p></li>
 </ul>
 </dd>
 </dl>

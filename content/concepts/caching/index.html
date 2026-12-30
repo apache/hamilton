@@ -733,6 +733,59 @@ s=d.getElementsByTagName('script')[0];
 <p class="admonition-title">Note</p>
 <p>There are other caching behaviors theoretically possible, but these four should cover most cases. Let us know if you have a use case that is not covered.</p>
 </div>
+<section id="caching-saver-results">
+<h3>Caching saver results<a class="headerlink" href="#caching-saver-results" title="Link to this heading">¶</a></h3>
+<p>With caching enabled, a saver can return cached metadata without writing again.
+Set <code class="docutils literal notranslate"><span class="pre">default_saver_behavior=&quot;recompute&quot;</span></code> to run savers on each execution.
+The result store keeps a version for each distinct result. A timestamp or
+write count can change even when the inputs stay the same, so nodes that read
+the metadata run again and the result store can grow.</p>
+<p>If you always want to write and do not need cached saver metadata, set
+<code class="docutils literal notranslate"><span class="pre">default_saver_behavior=&quot;disable&quot;</span></code>. The saver and its direct consumers run
+each time. If later work needs only a stable field, extract that field in
+a separate node so the later work can still use the cache.</p>
+<p>This example requests the same label twice, using one driver and one file path:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">tempfile</span><span class="w"> </span><span class="kn">import</span> <span class="n">TemporaryDirectory</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton</span><span class="w"> </span><span class="kn">import</span> <span class="n">driver</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.ad_hoc_utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_temporary_module</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.function_modifiers</span><span class="w"> </span><span class="kn">import</span> <span class="n">datasaver</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">hamilton.io.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_file_metadata</span>
+
+<span class="nd">@datasaver</span><span class="p">()</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">export_orders</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Writing orders"</span><span class="p">)</span>
+    <span class="n">Path</span><span class="p">(</span><span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="s2">"order-1</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">get_file_metadata</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">export_path</span><span class="p">(</span><span class="n">export_orders</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Reading the path"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">export_orders</span><span class="p">[</span><span class="s2">"file_metadata"</span><span class="p">][</span><span class="s2">"path"</span><span class="p">]</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">download_label</span><span class="p">(</span><span class="n">export_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Building the label"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"Download </span><span class="si">{</span><span class="n">export_path</span><span class="si">}</span><span class="s2">"</span>
+
+<span class="k">with</span> <span class="n">TemporaryDirectory</span><span class="p">()</span> <span class="k">as</span> <span class="n">directory</span><span class="p">:</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"orders.txt"</span><span class="p">)</span>
+    <span class="n">dr</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">driver</span><span class="o">.</span><span class="n">Builder</span><span class="p">()</span>
+        <span class="o">.</span><span class="n">with_modules</span><span class="p">(</span><span class="n">create_temporary_module</span><span class="p">(</span><span class="n">export_orders</span><span class="p">,</span> <span class="n">export_path</span><span class="p">,</span> <span class="n">download_label</span><span class="p">))</span>
+        <span class="o">.</span><span class="n">with_cache</span><span class="p">(</span><span class="n">path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"cache"</span><span class="p">,</span> <span class="n">default_saver_behavior</span><span class="o">=</span><span class="s2">"disable"</span><span class="p">)</span>
+        <span class="o">.</span><span class="n">build</span><span class="p">()</span>
+    <span class="p">)</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">2</span><span class="p">):</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="n">dr</span><span class="o">.</span><span class="n">execute</span><span class="p">([</span><span class="s2">"download_label"</span><span class="p">],</span> <span class="n">inputs</span><span class="o">=</span><span class="p">{</span><span class="s2">"path"</span><span class="p">:</span> <span class="n">path</span><span class="p">})</span>
+        <span class="k">assert</span> <span class="n">result</span><span class="p">[</span><span class="s2">"download_label"</span><span class="p">]</span> <span class="o">==</span> <span class="sa">f</span><span class="s2">"Download </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span>
+</pre></div>
+</div>
+<p>You see <code class="docutils literal notranslate"><span class="pre">Writing</span> <span class="pre">orders</span></code> and <code class="docutils literal notranslate"><span class="pre">Reading</span> <span class="pre">the</span> <span class="pre">path</span></code> twice, but
+<code class="docutils literal notranslate"><span class="pre">Building</span> <span class="pre">the</span> <span class="pre">label</span></code> only once. The second call reuses the label because <code class="docutils literal notranslate"><span class="pre">export_path</span></code>
+returns the same string. This also works with <code class="docutils literal notranslate"><span class="pre">&quot;recompute&quot;</span></code> when only the
+timestamp changes. Use the path alone only when it determines the result.
+A node that reads the file may need to run again when its contents change.</p>
+</section>
 <section id="setting-caching-behavior">
 <h3>Setting caching behavior<a class="headerlink" href="#setting-caching-behavior" title="Link to this heading">¶</a></h3>
 <p>The caching behavior can be specified at the node-level via the <code class="docutils literal notranslate"><span class="pre">&#64;cache</span></code> function modifier or at the builder-level via <code class="docutils literal notranslate"><span class="pre">.with_cache(...)</span></code> arguments. Note that the behavior specified by the <code class="docutils literal notranslate"><span class="pre">Builder</span></code> will override the behavior from <code class="docutils literal notranslate"><span class="pre">&#64;cache</span></code> since it’s closer to execution.</p>
@@ -1182,6 +1235,7 @@ s=d.getElementsByTagName('script')[0];
 </li>
 <li><a class="reference internal" href="#cached-result-format">Cached result format</a></li>
 <li><a class="reference internal" href="#caching-behavior">Caching behavior</a><ul>
+<li><a class="reference internal" href="#caching-saver-results">Caching saver results</a></li>
 <li><a class="reference internal" href="#setting-caching-behavior">Setting caching behavior</a></li>
 <li><a class="reference internal" href="#via-cache">via <code class="docutils literal notranslate"><span class="pre">&#64;cache</span></code></a></li>
 <li><a class="reference internal" href="#via-builder-with-cache">via <code class="docutils literal notranslate"><span class="pre">Builder().with_cache()</span></code></a></li>
