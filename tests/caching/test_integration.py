@@ -907,6 +907,24 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
         assert results["total"] == 3
 
 
+def test_cache_distinguishes_types_in_mixed_object_columns(tmp_path):
+    def first_type(data: pd.DataFrame) -> str:
+        return type(data["x"].iat[0]).__name__
+
+    module = ad_hoc_utils.create_temporary_module(first_type)
+    dr = driver.Builder().with_modules(module).with_cache(path=tmp_path).build()
+
+    def run(values):
+        return dr.execute(
+            ["first_type"], inputs={"data": pd.DataFrame({"x": values}, dtype=object)}
+        )
+
+    assert run([1, "2"]) == {"first_type": "int"}
+    assert run(["1", 2]) == {"first_type": "str"}
+    assert run(["1", 2]) == {"first_type": "str"}
+    check_execution(dr.cache, did_not=["first_type"])
+
+
 def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
     """A new LazyFrame often gets the memory address of the one from the run before."""
     polars = pytest.importorskip("polars")

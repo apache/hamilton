@@ -346,7 +346,12 @@ def _describe_pandas_values(values) -> str:
     if isinstance(dtype, pd.CategoricalDtype):
         return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
     if dtype == object:
-        return f"{dtype}:{pd.api.types.infer_dtype(values)}"
+        inferred = pd.api.types.infer_dtype(values)
+        if inferred.startswith("mixed"):
+            # pandas can hash [1, "2"] and ["1", 2] alike. Keep the type at each position.
+            type_hashes = pd.util.hash_array(values.map(type).to_numpy())
+            return f"{dtype}:{inferred}:{_hash_bytes(type_hashes.tobytes())}"
+        return f"{dtype}:{inferred}"
     return str(dtype)
 
 
@@ -373,6 +378,19 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
     """
     from pandas.util import hash_pandas_object
 
+    # DataFrame.items() can deep-copy attrs, so check for cycles before hashing rows.
+    hashed_attrs = None
+    if attrs := getattr(obj, "attrs", None):
+        if depth > MAX_DEPTH:
+            return UNHASHABLE
+        try:
+            hashed_attrs = hash_value(attrs, depth=depth + 1)
+        except RecursionError:
+            # A container inside attrs can refer to itself without revisiting this object.
+            return UNHASHABLE
+        if hashed_attrs == UNHASHABLE:
+            return UNHASHABLE
+
     try:
         row_hashes = hash_pandas_object(obj).values.tobytes()
     except TypeError:
@@ -385,10 +403,7 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
     # an Index has no index of its own and no attrs
     schema += f":{_describe_pandas_index(getattr(obj, 'index', obj))}"
-    if attrs := getattr(obj, "attrs", None):
-        hashed_attrs = hash_value(attrs, depth=depth + 1)
-        if hashed_attrs == UNHASHABLE:
-            return UNHASHABLE
+    if hashed_attrs is not None:
         schema += f":{hashed_attrs}"
     return _hash_bytes(schema.encode() + row_hashes)
 

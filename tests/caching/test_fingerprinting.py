@@ -598,6 +598,29 @@ def test_hash_pandas_with_unhashable_attrs():
 
 
 @pytest.mark.parametrize(
+    "metadata", [types.SimpleNamespace(unit="m"), _with_attrs(pd.Series([1]), unit="m")]
+)
+def test_hash_pandas_attrs_respect_max_depth(monkeypatch, metadata):
+    series = _with_attrs(pd.Series([1]), metadata=metadata)
+    # The attrs mapping and the metadata object each take one level.
+    monkeypatch.setattr(fingerprinting, "MAX_DEPTH", 2)
+    assert fingerprinting.hash_value(series) != fingerprinting.UNHASHABLE
+    assert fingerprinting.hash_value([series]) == fingerprinting.UNHASHABLE
+
+
+@pytest.mark.parametrize("obj", [pd.Series([1]), pd.DataFrame({"x": [1]})])
+def test_hash_pandas_recursive_attrs_are_unhashable(obj):
+    obj.attrs["source"] = obj
+    assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
+
+
+def test_hash_pandas_cycle_inside_attrs_is_unhashable():
+    series = pd.Series([1])
+    series.attrs["metadata"] = series.attrs
+    assert fingerprinting.hash_value(series) == fingerprinting.UNHASHABLE
+
+
+@pytest.mark.parametrize(
     ("a", "b"),
     [
         pytest.param(
@@ -619,6 +642,15 @@ def test_hash_pandas_with_unhashable_attrs():
             pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["from", "to"])),
             pd.Series([1], index=pd.MultiIndex.from_tuples([("a", "b")], names=["to", "from"])),
             id="names-of-multiindex",
+        ),
+        pytest.param(
+            pd.Series(
+                [1, 2], index=pd.MultiIndex.from_product([["a"], pd.Index([1, 2], dtype="int32")])
+            ),
+            pd.Series(
+                [1, 2], index=pd.MultiIndex.from_product([["a"], pd.Index([1, 2], dtype="int64")])
+            ),
+            id="dtype-of-multiindex-level",
         ),
         pytest.param(
             pd.DataFrame([[1]], columns=pd.Index(["a"], name="city")),
@@ -649,6 +681,11 @@ def test_hash_pandas_with_unhashable_attrs():
             pd.Series([datetime.date(2026, 1, 1)], dtype=object),
             pd.Series(["2026-01-01"], dtype=object),
             id="type-of-objects",
+        ),
+        pytest.param(
+            pd.Series([datetime.date(2026, 1, 1), 1], dtype=object),
+            pd.Series(["2026-01-01", 1], dtype=object),
+            id="type-of-mixed-objects",
         ),
         pytest.param(
             _with_attrs(pd.Series([1]), unit="m"),
@@ -688,6 +725,13 @@ def test_hash_polars_same_schema_same_data_matches():
 def test_hash_memory_address_is_unhashable(make):
     """Another object can get the same address later, and would then have the same hash."""
     assert fingerprinting.hash_value(make()) == fingerprinting.UNHASHABLE
+
+
+def test_hash_dates_by_value():
+    first = fingerprinting.hash_value(datetime.date(2026, 1, 1))
+    assert first != fingerprinting.UNHASHABLE
+    assert first == fingerprinting.hash_value(datetime.date(2026, 1, 1))
+    assert first != fingerprinting.hash_value(datetime.date(2026, 1, 2))
 
 
 def test_hash_polars_plans_are_unhashable():
