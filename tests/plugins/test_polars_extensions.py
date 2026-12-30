@@ -838,6 +838,10 @@ def test_extract_columns_fill_with_async() -> None:
     async def df() -> pl.DataFrame:
         return pl.DataFrame({"a": [1, 2]})
 
-    df_node, _ = extract_columns("b", fill_with=0).transform_node(node.Node.from_fn(df), {}, df)
+    df_node, b_node = extract_columns("b", fill_with=0).transform_node(
+        node.Node.from_fn(df), {}, df
+    )
 
-    assert asyncio.run(df_node.callable()).to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}
+    frame = asyncio.run(df_node.callable())
+    assert frame.to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}
+    assert asyncio.run(b_node.callable(df=frame)).to_list() == [0, 0]

@@ -450,3 +450,4 @@ def test_extract_columns_fill_with() -> None:
     result = dr.execute(["df", "b"])
 
     assert result["df"].collect().to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}
+    assert result["df"].select(result["b"]).collect().to_dict(as_series=False) == {"b": [0, 0]}
