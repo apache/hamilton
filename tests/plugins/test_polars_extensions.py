@@ -17,6 +17,7 @@
 
 import asyncio
 import dataclasses
+import importlib
 import inspect
 import io
 import pathlib
@@ -845,3 +846,25 @@ def test_extract_columns_fill_with_async() -> None:
     frame = asyncio.run(df_node.callable())
     assert frame.to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0]}
     assert asyncio.run(b_node.callable(df=frame)).to_list() == [0, 0]
+
+
+def test_extract_columns_fill_with_several_columns() -> None:
+    @extract_columns("a", "b", "c", fill_with=0)
+    def df() -> pl.DataFrame:
+        return pl.DataFrame({"a": [1, 2]})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+    result = dr.execute(["df"])["df"]
+
+    assert result.to_dict(as_series=False) == {"a": [1, 2], "b": [0, 0], "c": [0, 0]}
+
+
+@pytest.mark.parametrize("module", ["polars_extensions", "polars_pre_1_0_0_extension"])
+@pytest.mark.parametrize(("data", "expected"), [({}, []), ({"a": [1, 2]}, [0, 0])])
+def test_fill_with_scalar_polars(module: str, data: dict, expected: list[int]) -> None:
+    """Both modules register their function for the same type, so only the last one is in use."""
+    extension = importlib.import_module(f"hamilton.plugins.{module}")
+
+    result = extension.fill_with_scalar_polars(pl.DataFrame(data), "b", 0)
+
+    assert result.to_dict(as_series=False) == {**data, "b": expected}
