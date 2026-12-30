@@ -639,7 +639,17 @@ class BasicAsynchronousHamiltonClient(HamiltonClient):
                 len(batch) >= self.max_batch_size
                 or (time.time() - last_flush_time) >= self.flush_interval
             ):
-                await self.flush(batch)
+                try:
+                    await self.flush(batch)
+                except Exception:
+                    # A failed periodic flush (e.g. a transient 500 or a dropped
+                    # connection) must not kill the worker: the batch is lost,
+                    # but updates queued afterwards should still be sent.
+                    logger.exception(
+                        "Failed to flush %d task updates; dropping the batch and "
+                        "keeping the worker alive",
+                        len(batch),
+                    )
                 batch = []
                 last_flush_time = time.time()
 
