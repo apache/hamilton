@@ -74,7 +74,7 @@ class MLFlowModelSaver(DataSaver):
             # retrieve the `mlflow.FLAVOR` submodule to `.log_model()`
             try:
                 flavor_module = getattr(mlflow, flavor)
-            except ImportError as e:
+            except (AttributeError, ImportError) as e:
                 raise ImportError(f"Flavor {flavor} is unsupported by MLFlow") from e
 
         # handle `run_id` and active run conflicts
@@ -195,7 +195,7 @@ class MLFlowModelLoader(DataLoader):
             # retrieve the `mlflow.FLAVOR` submodule to `.log_model()`
             try:
                 flavor_module = getattr(mlflow, flavor)
-            except ImportError as e:
+            except (AttributeError, ImportError) as e:
                 raise ImportError(f"Flavor {flavor} is unsupported by MLFlow") from e
 
         model = flavor_module.load_model(model_uri=self.model_uri, **self.mlflow_kwargs)
