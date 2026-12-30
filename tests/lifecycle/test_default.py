@@ -114,6 +114,34 @@ def test_class_that_inherits_from_protocol_accepted_by_default():
     assert dr.execute(["content"]) == {"content": "data"}
 
 
+def test_type_argument_fixed_by_subclass_is_checked_by_default():
+    T_co = TypeVar("T_co", covariant=True)
+
+    class Reader(Protocol[T_co]):
+        def read(self) -> T_co: ...
+
+    class IntReader(Reader[int]):
+        def read(self) -> int:
+            return 42
+
+    def source() -> IntReader:
+        return IntReader()
+
+    def number(source: Reader[int]) -> int:
+        return source.read() + 1
+
+    def text(source: Reader[str]) -> str:
+        return source.read().upper()
+
+    module = ad_hoc_utils.create_temporary_module(source, number)
+    dr = driver.Builder().with_modules(module).build()
+    assert dr.execute(["number"]) == {"number": 43}
+
+    module = ad_hoc_utils.create_temporary_module(source, text)
+    with pytest.raises(ValueError, match="text is expecting source"):
+        driver.Builder().with_modules(module).build()
+
+
 def test_function_input_output_type_checker_handles_pep604_union_of_generics():
     def evens(n: int) -> list[int] | None:
         return [i * 2 for i in range(n)] if n else None

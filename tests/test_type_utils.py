@@ -59,6 +59,18 @@ class GenericBox(typing.Generic[custom_type]):
     pass
 
 
+class IntBox(GenericBox[int]):
+    pass
+
+
+class ListBox(GenericBox[list[custom_type]]):
+    pass
+
+
+class IntListBox(ListBox[int]):
+    pass
+
+
 @pytest.mark.parametrize(
     ("param_type", "requested_type", "expected"),
     [
@@ -109,6 +121,16 @@ class GenericBox(typing.Generic[custom_type]):
         (NotRuntimeCheckable, GenericBox, False),
         (GenericBox, NotRuntimeCheckable, False),
         (GenericBox, GenericBox, True),
+        # a class is compared by the type arguments it gives to its base
+        (GenericBox[int], IntBox, True),
+        (GenericBox[str], IntBox, False),
+        (GenericBox, IntBox, True),
+        (GenericBox[list[int]], IntListBox, True),
+        (GenericBox[list[str]], IntListBox, False),
+        (GenericBox[list[int]], ListBox[int], True),
+        (GenericBox[list[str]], ListBox[int], False),
+        (GenericBox[list[int]], ListBox, True),
+        (object, ListBox[int], True),
         (htypes.Collect, int, False),
         (int, htypes.Parallelizable, False),
     ],

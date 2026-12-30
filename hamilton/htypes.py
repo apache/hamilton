@@ -65,6 +65,40 @@ def _safe_subclass(candidate_type: type, base_type: type) -> bool:
     return False
 
 
+def _get_inherited_args(type_: type, base: type) -> tuple:
+    """Gets the type arguments that a type gives to one of its generic bases.
+
+    E.g. for `class IntBox(Box[int])`, the arguments for `Box` are `(int,)`.
+
+    :param type_: Class to inspect, with or without type arguments.
+    :param base: Generic class that it inherits from.
+    :return: The type arguments, or an empty tuple if they are not all known.
+    """
+    origin = typing.get_origin(type_) or type_
+    args = typing.get_args(type_)
+    if origin is base:
+        return () if any(_has_type_variables(arg) for arg in args) else args
+    parameters = getattr(origin, "__parameters__", ())
+    if args and len(args) != len(parameters):  # e.g. a TypeVarTuple
+        return ()
+    known_args = dict(zip(parameters, args, strict=False))
+    for parent in origin.__dict__.get("__orig_bases__", origin.__bases__):
+        parent_origin = typing.get_origin(parent) or parent
+        if parent_origin in (typing.Generic, typing.Protocol) or base not in parent_origin.__mro__:
+            continue
+        if known_args and typing.get_args(parent):
+            parent = parent[tuple(known_args.get(p, p) for p in parent.__parameters__)]
+        if inherited_args := _get_inherited_args(parent, base):
+            return inherited_args
+    return ()
+
+
+def _has_type_variables(type_: Any) -> bool:
+    return isinstance(type_, typing.TypeVar | typing.ParamSpec) or bool(
+        getattr(type_, "__parameters__", ())
+    )
+
+
 def custom_subclass_check(requested_type: type, param_type: type):
     """This is a custom check around generics & classes. It probably misses a few edge cases.
 
@@ -110,6 +144,10 @@ def custom_subclass_check(requested_type: type, param_type: type):
         if has_generic:  # check the args match or they do not have them defined.
             requested_args = _get_args(requested_type)
             param_args = _get_args(param_type)
+            if requested_origin_type != param_origin_type and typing.Generic in getattr(
+                requested_origin_type, "__mro__", ()
+            ):
+                requested_args = _get_inherited_args(requested_type, param_origin_type)
             if (
                 requested_args
                 and param_args
