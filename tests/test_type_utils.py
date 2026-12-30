@@ -51,6 +51,10 @@ class SomeTypedDict(typing.TypedDict):
 custom_type = typing.TypeVar("FOOBAR")
 
 
+class GenericBox(typing.Generic[custom_type]):
+    pass
+
+
 @pytest.mark.parametrize(
     ("param_type", "requested_type", "expected"),
     [
@@ -98,6 +102,11 @@ custom_type = typing.TypeVar("FOOBAR")
         (htypes.column[pd.Series, int], int, False),
         (typing.Any, pd.DataFrame, True),
         (pd.DataFrame, typing.Any, False),
+        (NotRuntimeCheckable, GenericBox, False),
+        (GenericBox, NotRuntimeCheckable, False),
+        (GenericBox, GenericBox, True),
+        (htypes.Collect, int, False),
+        (int, htypes.Parallelizable, False),
     ],
 )
 def test_custom_subclass_check(param_type, requested_type, expected):
