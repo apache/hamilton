@@ -331,7 +331,8 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
     single vectorized pass; we hash that buffer in one shot rather than
     iterating over rows in Python. The names and dtypes of the columns and of
     the index (the schema) are folded in so that frames carrying identical cell
-    values under different schemas do not collide.
+    values under different schemas do not collide. So are the ``attrs``, and an
+    object with ``attrs`` that can't be hashed has no fingerprint.
 
     The hash is order-sensitive: reordering rows changes the per-row hash
     buffer and therefore the fingerprint.
@@ -348,8 +349,13 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         schema = f"{list(obj.columns)}:{dtypes}:{_describe_pandas_index(obj.columns)}"
     else:
         schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
-    # an Index has no index of its own
+    # an Index has no index of its own and no attrs
     schema += f":{_describe_pandas_index(getattr(obj, 'index', obj))}"
+    if attrs := getattr(obj, "attrs", None):
+        hashed_attrs = hash_value(attrs, depth=depth + 1)
+        if hashed_attrs == UNHASHABLE:
+            return UNHASHABLE
+        schema += f":{hashed_attrs}"
     return _hash_bytes(schema.encode() + row_hashes)
 
 

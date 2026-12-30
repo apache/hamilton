@@ -477,6 +477,18 @@ def _categories(categories, ordered=False):
     return pd.Categorical(["low", "high"], categories=categories, ordered=ordered)
 
 
+def _with_attrs(obj, **attrs):
+    obj.attrs.update(attrs)
+    return obj
+
+
+def test_hash_pandas_with_unhashable_attrs():
+    for obj in (pd.Series([1]), pd.DataFrame({"x": [1]})):
+        assert fingerprinting.hash_value(obj) != fingerprinting.UNHASHABLE
+        _with_attrs(obj, client=object())
+        assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
+
+
 @pytest.mark.parametrize(
     ("a", "b"),
     [
@@ -529,6 +541,16 @@ def _categories(categories, ordered=False):
             pd.Series([datetime.date(2026, 1, 1)], dtype=object),
             pd.Series(["2026-01-01"], dtype=object),
             id="type-of-objects",
+        ),
+        pytest.param(
+            _with_attrs(pd.Series([1]), unit="m"),
+            _with_attrs(pd.Series([1]), unit="ft"),
+            id="attrs-of-series",
+        ),
+        pytest.param(
+            _with_attrs(pd.DataFrame({"x": [1]}), source={"year": 2025}),
+            _with_attrs(pd.DataFrame({"x": [1]}), source={"year": 2026}),
+            id="attrs-of-dataframe",
         ),
     ],
 )
