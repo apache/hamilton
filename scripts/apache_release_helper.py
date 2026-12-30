@@ -27,6 +27,7 @@
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -330,7 +331,7 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
     actions = ["mkdir", svn_path]
     for file_path in files_to_import:
         actions.extend(["put", file_path, f"{svn_path}/{Path(file_path).name}"])
-    subprocess.run(
+    result = subprocess.run(
         [
             "svnmucc",
             "--username",
@@ -340,11 +341,18 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
             *actions,
         ],
         check=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
-    return svn_path
+    print(result.stdout, end="")
+    # Read the committed revision directly. HEAD may already have advanced.
+    match = re.search(r"^r([0-9]+)\b", result.stdout, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Staged {svn_path} but could not identify the committed revision")
+    return svn_path, match[1]
 
 
-def generate_email_template(package_name: str, version, rc_num, svn_url):
+def generate_email_template(package_name: str, version, rc_num, svn_url, revision):
     """Generates the content for the [VOTE] email."""
     print("Generating email template...")
     version_with_incubating = f"{version}-incubating"
@@ -369,6 +377,9 @@ This release includes the following changes (see CHANGELOG for details):
 
 The artifacts for this release candidate can be found at:
 {svn_url}
+
+Both votes cover SVN revision {revision}. Export the exact candidate with
+svn export --ignore-externals {svn_url}@{revision} candidate
 
 The Git tag to be voted upon is:
 {tag}
@@ -482,10 +493,8 @@ def main(argv=None):
             print(f"Created local tag {tag}")
 
     if args.upload:
-        url = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
-        if not url:
-            sys.exit("SVN upload failed.")
-        generate_email_template(name, args.version, args.rc_num, url)
+        url, revision = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
+        generate_email_template(name, args.version, args.rc_num, url, revision)
         print(f"Push the RC tag manually before calling the vote: git push origin refs/tags/{tag}")
 
 

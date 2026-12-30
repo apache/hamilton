@@ -37,7 +37,6 @@ WORKDIR /usr/src/app
 ARG REACT_APP_AUTH_MODE
 ARG REACT_APP_USE_POSTHOG
 ARG REACT_APP_API_URL
-ARG NGINX_PORT=8242
 
 # Install app dependencies by copying package.json and package-lock.json
 COPY package.json package-lock.json ./
@@ -60,7 +59,7 @@ RUN npm run build && npm run licenses
 FROM nginx:stable-alpine AS production-stage
 
 # Build Args to pass through to production-stage
-ARG NGINX_PORT
+ARG NGINX_PORT=8242
 
 ENV NGINX_PORT=${NGINX_PORT}
 

@@ -28,6 +28,11 @@ import tempfile
 from pathlib import Path
 from urllib.request import urlopen
 
+if __package__:
+    from .verify_apache_artifacts import verified_signer
+else:
+    from verify_apache_artifacts import verified_signer
+
 SVN = "https://dist.apache.org/repos/dist"
 PACKAGES = [
     "apache-hamilton",
@@ -62,28 +67,16 @@ def manifest(directory: Path, package: str, version: str) -> dict:
             digest = hashlib.file_digest(f, "sha512").hexdigest()
         if (directory / f"{name}.sha512").read_text().strip() != digest:
             raise ValueError(f"SHA512 mismatch for {name}")
-        status = subprocess.check_output(
-            ["gpg", "--batch", "--status-fd=1", "--verify", f"{path}.asc", path], text=True
-        )
-        matches = re.findall(r"^\[GNUPG:\] VALIDSIG ([A-F0-9]+) ", status, re.MULTILINE)
-        if len(matches) != 1:
-            raise ValueError(f"Expected a valid GPG signature for {name}")
-        signers.add(matches[0])
+        signers.add(verified_signer(path, f"{path}.asc"))
         files[name] = {"sha512": digest, "size": path.stat().st_size}
     if len(signers) != 1:
         raise ValueError("The source, sdist and wheel must have a common signer")
     return {"package": package, "version": version, "signer": signers.pop(), "files": files}
 
 
-def export(url: str, target: Path) -> str:
-    """Resolve HEAD once so the exported and promoted revisions always agree."""
-    revision = subprocess.check_output(
-        ["svn", "info", "--show-item", "revision", url], text=True
-    ).strip()
-    if not revision.isdecimal():
-        raise ValueError(f"Invalid SVN revision for {url}")
+def export(url: str, target: Path, revision: str = "HEAD") -> None:
+    """Only already published releases may use the default HEAD."""
     subprocess.run(["svn", "export", "--ignore-externals", f"{url}@{revision}", target], check=True)
-    return revision
 
 
 def check_tag(source: Path, tag: str) -> str:
@@ -97,13 +90,15 @@ def check_tag(source: Path, tag: str) -> str:
     return commit
 
 
-def promote(package: str, version: str, rc: str, dry_run: bool) -> None:
+def promote(package: str, version: str, rc: str, revision: str, dry_run: bool) -> None:
     source = f"{SVN}/dev/incubator/hamilton/{package}/{version}-RC{rc}"
     destination = f"{SVN}/release/incubator/hamilton/{package}/{version}"
     output = Path("release-dist") / package / version
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "rc"
-        revision = export(source, tree)
+        if not re.fullmatch(r"[1-9][0-9]*", revision):
+            raise ValueError("Expected the numeric SVN revision from the vote")
+        export(source, tree, revision)
         record = manifest(tree, package, version)
         tag = f"{package}-v{version}-incubating-RC{rc}"
         source_name, sdist, wheel = artifact_names(package, version)
@@ -114,26 +109,48 @@ def promote(package: str, version: str, rc: str, dry_run: bool) -> None:
         print(json.dumps(record, indent=2))
         if dry_run:
             return
-        if output.exists():
-            raise FileExistsError(f"Local export already exists: {output}")
+        receipt = output.with_name(f"{version}.json")
+        if output.exists() or receipt.exists():
+            raise FileExistsError(f"Local export or receipt already exists for {output}")
         if input("Both votes passed for this RC and signer? Type yes to promote: ") != "yes":
             raise SystemExit("Promotion cancelled")
-        # svnmucc cp is one server-side transaction and refuses an existing destination.
-        subprocess.run(
-            [
-                "svnmucc",
-                "-m",
-                f"Promote {package} {version} RC{rc}",
-                "cp",
-                revision,
-                source,
-                destination,
-            ],
-            check=True,
-        )
+
+        # Prepare both files on the target filesystem before the irreversible copy.
         output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(tree, output)
-        output.with_name(f"{version}.json").write_text(json.dumps(record, indent=2) + "\n")
+        pending = Path(tempfile.mkdtemp(dir=output.parent, prefix=f".{version}-"))
+        try:
+            shutil.copytree(tree, pending / version)
+            (pending / receipt.name).write_text(json.dumps(record, indent=2) + "\n")
+        except OSError:
+            shutil.rmtree(pending, ignore_errors=True)
+            raise
+
+        try:
+            subprocess.run(
+                [
+                    "svnmucc",
+                    "-m",
+                    f"Promote {package} {version} RC{rc}",
+                    "cp",
+                    revision,
+                    source,
+                    destination,
+                ],
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise RuntimeError(
+                f"Check {destination} before retrying. Prepared files retained in {pending}"
+            ) from error
+        try:
+            (pending / version).rename(output)
+            (pending / receipt.name).rename(receipt)
+            pending.rmdir()
+        except OSError as error:
+            raise RuntimeError(
+                f"Already published to {destination}. Recover the export and receipt "
+                f"from {pending} and {output.parent}. Do not promote again."
+            ) from error
         print(f"twine upload {output / sdist} {output / wheel}")
 
 
@@ -179,6 +196,9 @@ def main():
         sub.add_argument("version")
         if command == "promote":
             sub.add_argument("rc")
+            sub.add_argument(
+                "--revision", required=True, help="SVN revision recorded in both votes"
+            )
             sub.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
@@ -186,7 +206,7 @@ def main():
     if args.command == "promote":
         if not args.rc.isdecimal():
             parser.error("Expected an RC number")
-        promote(args.package, args.version, args.rc, args.dry_run)
+        promote(args.package, args.version, args.rc, args.revision, args.dry_run)
         return
 
     url = f"{SVN}/release/incubator/hamilton/{args.package}/{args.version}"
