@@ -46,9 +46,10 @@ This is a [Claude Code plugin](https://code.claude.com/docs/en/plugins.md) that 
 /plugin install hamilton --scope user
 ```
 
-Or in one command:
+Or run the same two steps from your terminal:
 ```bash
-claude plugin install hamilton@apache/hamilton --scope user
+claude plugin marketplace add apache/hamilton
+claude plugin install hamilton@apache-hamilton --scope user
 ```
 
 **Installation scopes:**
@@ -58,18 +59,15 @@ claude plugin install hamilton@apache/hamilton --scope user
 
 ### Option 2: For Apache Hamilton Contributors
 
-If you've cloned the Apache Hamilton repository, the plugin is already available at `.claude-plugin/` and will be automatically discovered by Claude Code. No installation needed!
+If you've cloned the Apache Hamilton repository, the plugin is in `.claude-plugin/`. Load it from your clone as shown in Option 3.
 
-### Option 3: Manual Installation from Cloned Repo
+### Option 3: Manual Loading from Cloned Repo
 
-Install the plugin from your local clone:
+Load the plugin from your local clone:
 
 ```bash
-# From within the Hamilton repo directory
-claude plugin install ./.claude-plugin --scope user
-
-# Or copy the plugin directory
-cp -r .claude-plugin ~/.claude/plugins/hamilton
+# From within the Hamilton repo directory (applies to that session only)
+claude --plugin-dir ./.claude-plugin
 ```
 
 ## Usage
@@ -175,7 +173,7 @@ These tools are automatically permitted when the skill is active, streamlining t
 
 The skill includes additional reference files:
 
-- **[examples.md](skills/hamilton/examples.md)** - Comprehensive code examples for common patterns
+- **[skills/](skills/)** - Comprehensive code examples for common patterns
   - Basic DAG creation
   - Advanced function modifiers
   - LLM & RAG workflows
@@ -212,7 +210,7 @@ Even better - submit a pull request!
 4. **Submit a PR**: Include a clear description of your improvements
 
 **Types of contributions we love:**
-- 📚 Add new examples to `examples.md`
+- 📚 Add new examples to `SKILL.md`
 - 📝 Improve instructions in `SKILL.md`
 - 🐛 Fix bugs or inaccuracies
 - ✨ Add support for new Apache Hamilton features
