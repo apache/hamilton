@@ -112,7 +112,7 @@ export const Histogram = (props: {
               // TODO -- get the z-value to work so we don't have to truncate too much
               new Date(start).toISOString().split("T")[0] +
               "," +
-              new Date(start).toISOString().split("T")[0] +
+              new Date(end).toISOString().split("T")[0] +
               range[range.length - 1]; // Remove the decimal points in the time cause we don't need nanos
         return {
           rangeStart: start,
@@ -198,7 +198,7 @@ export const Histogram = (props: {
           callbacks: {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             title: (context: any) => {
-              const index: number = context[0].dataIndex - 1;
+              const index: number = context[0].dataIndex;
               const { labelProcessed, count } =
                 data[i].rawData[index];
               return `${labelProcessed}: ${truncateAndRemoveTrailingZeroes(count, 3)}`;
@@ -377,7 +377,7 @@ export const Quantiles = (props: {
           callbacks: {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             title: (context: any) => {
-              const index: number = context[0].dataIndex - 1;
+              const index: number = context[0].dataIndex;
               const percentile =
                 data[i].rawData[index].originalPercentile;
               const value = data[i].rawData[index].value;
@@ -803,7 +803,7 @@ export const DAGWorksDescribe3View = (props: {
       ) => {
         const minValue = value
           .map((item) => new Date(item.min))
-          .sort((a, b) => b.getTime() - a.getTime())[0];
+          .sort((a, b) => a.getTime() - b.getTime())[0];
         const maxValue = value
           .map((item) => new Date(item.max))
           .sort((a, b) => b.getTime() - a.getTime())[0];
