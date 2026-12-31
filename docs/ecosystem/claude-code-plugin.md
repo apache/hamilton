@@ -347,7 +347,7 @@ Please [file an issue](https://github.com/apache/hamilton/issues/new) with:
 4. Submit a PR with a clear description
 
 **Contribution ideas:**
-- 📚 Add new examples to `SKILL.md`
+- 📚 Add examples to the relevant skill's `SKILL.md`
 - 📝 Improve instructions in `SKILL.md`
 - 🐛 Fix bugs or inaccuracies
 - ✨ Add support for new Hamilton features

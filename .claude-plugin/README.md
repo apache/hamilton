@@ -57,13 +57,9 @@ claude plugin install hamilton@apache-hamilton --scope user
 - `--scope project` - Only in current project
 - `--scope local` - Testing/development only
 
-### Option 2: For Apache Hamilton Contributors
+### Option 2: Load from a Cloned Repo (Contributors)
 
-If you've cloned the Apache Hamilton repository, the plugin is in `.claude-plugin/`. Load it from your clone as shown in Option 3.
-
-### Option 3: Manual Loading from Cloned Repo
-
-Load the plugin from your local clone:
+If you've cloned the Apache Hamilton repository, load the plugin from your clone:
 
 ```bash
 # From within the Hamilton repo directory (applies to that session only)
@@ -171,16 +167,15 @@ These tools are automatically permitted when the skill is active, streamlining t
 
 ### Reference Materials
 
-The skill includes additional reference files:
+The [skills](skills/) include code examples for the following patterns:
 
-- **[skills/](skills/)** - Comprehensive code examples for common patterns
-  - Basic DAG creation
-  - Advanced function modifiers
-  - LLM & RAG workflows
-  - Feature engineering patterns
-  - Data quality validation
-  - Parallel execution
-  - Integration patterns (Airflow, FastAPI, Streamlit)
+- Basic DAG creation
+- Advanced function modifiers
+- LLM & RAG workflows
+- Feature engineering patterns
+- Data quality validation
+- Parallel execution
+- Integration patterns (Airflow, FastAPI, Streamlit)
 
 ## Requirements
 
@@ -210,7 +205,7 @@ Even better - submit a pull request!
 4. **Submit a PR**: Include a clear description of your improvements
 
 **Types of contributions we love:**
-- 📚 Add new examples to `SKILL.md`
+- 📚 Add examples to the relevant skill's `SKILL.md`
 - 📝 Improve instructions in `SKILL.md`
 - 🐛 Fix bugs or inaccuracies
 - ✨ Add support for new Apache Hamilton features
