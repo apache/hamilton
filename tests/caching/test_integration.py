@@ -33,7 +33,7 @@ from hamilton.execution.executors import (
     SynchronousLocalTaskExecutor,
 )
 from hamilton.function_modifiers import cache as cache_decorator
-from hamilton.function_modifiers import datasaver
+from hamilton.function_modifiers import datasaver, pipe_output, source, step
 from hamilton.htypes import Collect, Parallelizable
 
 # `metadata_store` and `result_store` are imported but not directly used because they
@@ -1014,6 +1014,38 @@ def test_consistent_cache_key_with_or_without_default_parameter(tmp_path):
     cache_key_2 = cache.cache_keys[cache.last_run_id]["foo"]
 
     assert cache_key_1 == cache_key_2
+
+
+def _step_with_defaults(x: int, a: int = 10, b: int = 20) -> int:
+    return x + 10 * a + b
+
+
+@pytest.mark.parametrize(
+    ("step_kwargs", "inputs", "expected"),
+    [
+        ({"a": source("b"), "b": source("b")}, {}, 121),
+        ({"a": source("b"), "b": source("b")}, {"b": 5}, 56),
+        ({"a": source("b"), "b": source("a")}, {}, 121),
+        ({"a": source("c")}, {}, 121),
+        ({"a": source("c")}, {"c": 5}, 71),
+        ({"a": 5}, {}, 71),
+    ],
+    ids=["shared", "shared-given", "swapped", "renamed", "renamed-given", "literal"],
+)
+def test_step_uses_the_same_defaults_with_and_without_cache(
+    step_kwargs, inputs, expected, tmp_path
+):
+    @pipe_output(step(_step_with_defaults, **step_kwargs))
+    def result() -> int:
+        return 1
+
+    module = ad_hoc_utils.create_temporary_module(result)
+    plain = driver.Builder().with_modules(module).build()
+    cached = driver.Builder().with_modules(module).with_cache(path=tmp_path).build()
+
+    assert plain.execute(["result"], inputs=inputs) == {"result": expected}
+    assert cached.execute(["result"], inputs=inputs) == {"result": expected}
+    assert cached.execute(["result"], inputs=inputs) == {"result": expected}
 
 
 def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):

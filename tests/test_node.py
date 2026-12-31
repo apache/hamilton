@@ -261,6 +261,25 @@ def test_reassign_inputs_is_required_if_any_parameter_is():
     assert node_.input_types == {"c": (int, DependencyType.REQUIRED)}
 
 
+@pytest.mark.parametrize(
+    ("input_names", "input_values", "expected"),
+    [
+        ({"a": "c"}, {}, {"c": 1, "b": 9}),
+        ({"a": "b", "b": "a"}, {}, {"b": 1, "a": 9}),
+        ({"a": "c", "b": "c"}, {}, {}),
+        ({}, {"b": 3}, {"a": 1}),
+    ],
+    ids=["renamed", "swapped", "shared", "literal"],
+)
+def test_reassign_inputs_renames_the_defaults(input_names, input_values, expected):
+    def foo(a: int = 1, b: int = 9) -> int:
+        return a * 10 + b
+
+    node_ = Node.from_fn(foo).reassign_inputs(input_names, input_values)
+
+    assert node_.default_parameter_values == expected
+
+
 @pytest.mark.asyncio
 async def test_subdag_async():
     async def foo(a: int, b: str) -> int:

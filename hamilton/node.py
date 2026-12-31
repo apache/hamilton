@@ -18,6 +18,7 @@
 import builtins
 import inspect
 import typing
+from collections import Counter
 from collections.abc import Callable
 from enum import Enum
 from typing import Any
@@ -390,6 +391,17 @@ class Node:
                 dependency_type = DependencyType.REQUIRED  # one of its parameters has no default
             new_input_types[input_name] = (type_, dependency_type)
 
+        # The defaults go by input name too. An input that several parameters read has no single
+        # default, each parameter then uses its own.
+        read_by = Counter(
+            input_names.get(param, param) for param in self.input_types if param not in input_values
+        )
+        new_default_values = {
+            input_names.get(param, param): default
+            for param, default in self.default_parameter_values.items()
+            if param not in input_values and read_by[input_names.get(param, param)] == 1
+        }
+
         def new_callable(**kwargs) -> Any:
             # Names that are not inputs of the new node go to the function unchanged
             fn_kwargs = {k: v for k, v in kwargs.items() if k not in new_input_types}
@@ -407,7 +419,9 @@ class Node:
         fn_to_use = async_function if is_async else new_callable
 
         # out = self.copy_with(callabl=new_callable, input_types=new_input_types)
-        out = self.copy_with(callabl=fn_to_use, input_types=new_input_types)
+        out = self.copy_with(
+            callabl=fn_to_use, input_types=new_input_types, optional_values=new_default_values
+        )
         return out
 
     def transform_output(
