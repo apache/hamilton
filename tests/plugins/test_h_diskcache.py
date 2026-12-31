@@ -354,3 +354,20 @@ def test_evict_all_except_driver_keeps_decorated_nodes(hook: h_diskcache.DiskCac
     dr.execute(["a", "b"], inputs={"x": 1})
 
     assert h_diskcache.evict_all_except_driver(dr)["eviction_counter"] == 0
+
+
+@pytest.mark.parametrize("binding", ["value([OFFSET])", "group(value(OFFSET))"])
+def test_changed_bound_value_is_not_read_from_cache(tmp_path: pathlib.Path, binding: str):
+    """The source of the function stays the same when only a value passed to `@parameterize` changes"""
+
+    def execute(offset: int) -> int:
+        module = ad_hoc_utils.create_module(
+            f"from hamilton.function_modifiers import *\nOFFSET = {offset}\n"
+            f"@parameterize(a={{'offset': {binding}}})\n"
+            "def values(x: int, offset: list[int]) -> int:\n    return x + sum(offset)\n"
+        )
+        adapter = h_diskcache.DiskCacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        return dr.execute(["a"], inputs={"x": 1})["a"]
+
+    assert [execute(1), execute(2), execute(2)] == [2, 3, 3]

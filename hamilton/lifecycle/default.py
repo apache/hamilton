@@ -336,6 +336,44 @@ class PDBDebugger(NodeExecutionHook, NodeExecutionMethod):
             pdb.set_trace()
 
 
+def _get_bound_arguments(fn: Any) -> list[tuple[str, Any]]:
+    """Returns the values that decorators such as `@parameterize` bind to a node's callable, as
+    arguments of nested partials or as keyword-only defaults (used for `group()`).
+    Callables are left out, because they are the wrapped functions."""
+    bound_arguments = []
+    while isinstance(fn, partial):
+        for name, value in (*enumerate(fn.args), *fn.keywords.items()):
+            if callable(value):
+                bound_arguments.extend(_get_bound_arguments(value))
+            else:
+                bound_arguments.append((str(name), value))
+        fn = fn.func
+    keyword_defaults = getattr(fn, "__kwdefaults__", None) or {}
+    bound_arguments.extend((k, v) for k, v in keyword_defaults.items() if not callable(v))
+    return bound_arguments
+
+
+def hash_node_version(source_hash: str, node_callable: Any) -> str:
+    """Combines the source hash of a node with the values bound to its callable.
+
+    :param source_hash: Hash of the source code of the node.
+    :param node_callable: Callable of the node.
+    :return: The source hash if no values are bound, otherwise a hash of both.
+    """
+    bound_arguments = _get_bound_arguments(node_callable)
+    if not bound_arguments:
+        return source_hash
+
+    digest = hashlib.sha256(source_hash.encode())
+    for name, value in bound_arguments:
+        digest.update(name.encode())
+        try:
+            digest.update(pickle.dumps(value))
+        except Exception:  # pickling can raise anything; changes to this value go unnoticed
+            digest.update(type(value).__qualname__.encode())
+    return digest.hexdigest()
+
+
 class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
     """Class to cache node results on disk with a key based on the node code implementation and inputs.
     Following runs with the same key can load node results and skip computation.
@@ -385,7 +423,8 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         self.cache = shelve.open(self.cache_path)
         if len(self.cache_vars) == 0:
             self.cache_vars = [n.name for n in graph.nodes]
-        self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in self.cache_vars}
+        cache_vars = set(self.cache_vars)
+        self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in cache_vars}
 
     def run_to_execute_node(
         self, *, node_name: str, node_callable: Any, node_kwargs: dict[str, Any], **kwargs
@@ -409,6 +448,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
             while isinstance(source_of_node_callable, partial):  # handle partials
                 source_of_node_callable = source_of_node_callable.func
             node_hash = graph_types.hash_function_source(source_of_node_callable)
+        node_hash = hash_node_version(node_hash, node_callable)
         cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
 
         from_cache = self.cache.get(cache_key, None)

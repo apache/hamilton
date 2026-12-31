@@ -18,13 +18,14 @@
 import functools
 import pathlib
 import shelve
+import threading
 from unittest import mock
 
 import numpy as np
 import pytest
 
 from hamilton import ad_hoc_utils, driver, graph_types, node
-from hamilton.lifecycle.default import CacheAdapter
+from hamilton.lifecycle.default import CacheAdapter, hash_node_version
 
 
 def _callable_to_node(callable, name=None) -> node.Node:
@@ -290,3 +291,34 @@ def test_decorated_nodes_keep_their_own_results(tmp_path: pathlib.Path, source: 
     assert execute(source) == [1, 2]
     assert execute(source) == [1, 2]  # from cache
     assert execute(source.replace("return", "x = x * 10\n    return")) == [10, 11]
+
+
+@pytest.mark.parametrize("binding", ["value([OFFSET])", "group(value(OFFSET))"])
+def test_changed_bound_value_is_not_read_from_cache(tmp_path: pathlib.Path, binding: str):
+    """The source of the function stays the same when only a value passed to `@parameterize` changes"""
+
+    def execute(offset: int) -> int:
+        module = ad_hoc_utils.create_module(
+            f"from hamilton.function_modifiers import *\nOFFSET = {offset}\n"
+            f"@parameterize(a={{'offset': {binding}}})\n"
+            "def values(x: int, offset: list[int]) -> int:\n    return x + sum(offset)\n"
+        )
+        adapter = CacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        return dr.execute(["a"], inputs={"x": 1})["a"]
+
+    assert [execute(1), execute(2), execute(2)] == [2, 3, 3]
+
+
+def test_hash_node_version_with_bound_values():
+    def fn(x, y):
+        return x + y
+
+    assert hash_node_version("hash", fn) == "hash"
+    # a wrapped function is not a bound value, but values bound to it are
+    assert hash_node_version("hash", functools.partial(fn, _callable=fn)) == "hash"
+    nested = [functools.partial(fn, _callable=functools.partial(fn, y=y)) for y in (1, 1, 2)]
+    versions = [hash_node_version("hash", node_callable) for node_callable in nested]
+    assert versions[0] == versions[1] != versions[2]
+    # values that cannot be pickled don't raise
+    assert hash_node_version("hash", functools.partial(fn, y=threading.Lock())) != "hash"
