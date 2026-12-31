@@ -16,6 +16,7 @@
 # under the License.
 
 import dataclasses
+import os
 from collections.abc import Collection, Mapping, Sequence
 from os import PathLike
 from typing import (
@@ -133,10 +134,13 @@ class HuggingFaceDSParquetSaver(DataSaver):
         return type_ in HF_types
 
     def _get_saving_kwargs(self) -> dict:
-        # Puts kwargs in a dict
-        kwargs = dataclasses.asdict(self)
-        # we put path_or_buff as a positional argument
-        del kwargs["path_or_buf"]
+        # Puts kwargs in a dict, without path_or_buf as it is a positional argument.
+        # dataclasses.asdict() would copy it, which fails for open files.
+        kwargs = {
+            field.name: getattr(self, field.name)
+            for field in dataclasses.fields(self)
+            if field.name != "path_or_buf"
+        }
         parquet_writer_kwargs: dict | None = kwargs.pop("parquet_writer_kwargs", None)
         if parquet_writer_kwargs:
             # add config kwargs as needed.
@@ -154,10 +158,11 @@ class HuggingFaceDSParquetSaver(DataSaver):
         }
         if is_dataset:
             ds_meta.update({"size_in_bytes": ds.size_in_bytes, "features": ds.features.to_dict()})
-        if hasattr(self.path_or_buf, "write"):
-            f_meta = {}
+        if isinstance(self.path_or_buf, (str, bytes, PathLike)):
+            path = os.fsdecode(self.path_or_buf)
+            f_meta = utils.get_file_metadata(path)[utils.FILE_METADATA]
         else:
-            f_meta = utils.get_file_metadata(self.path_or_buf)[utils.FILE_METADATA]
+            f_meta = {}
         return {"file_metadata": f_meta, "dataset_metadata": ds_meta}
 
     @classmethod

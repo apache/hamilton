@@ -18,11 +18,14 @@
 import io
 import json
 import pathlib
+import tempfile
 
 import lancedb
 import numpy as np
+import pytest
 from datasets import Dataset, DatasetDict
 
+from hamilton.io.utils import get_path_from_metadata
 from hamilton.plugins import huggingface_extensions
 
 
@@ -65,12 +68,37 @@ def test_hfds_parquet_saver(tmp_path: pathlib.Path):
     assert saver.applies_to(Dataset)
 
 
-def test_hfds_parquet_saver_buffer():
-    buffer = io.BytesIO()
-    saver = huggingface_extensions.HuggingFaceDSParquetSaver(buffer)
+@pytest.mark.parametrize("kind", ["str", "PurePath", "py.path"])
+def test_hfds_parquet_saver_path_types(kind, tmp_path: pathlib.Path, tmpdir):
+    target = tmp_path / "testhf.parquet"
+    path = {
+        "str": str(target),
+        "PurePath": pathlib.PurePath(target),
+        "py.path": tmpdir.join("testhf.parquet"),  # a path that has a write() method
+    }[kind]
+    saver = huggingface_extensions.HuggingFaceDSParquetSaver(path)
     metadata = saver.save_data(Dataset.from_dict({"a": [1, 2, 3]}))
 
-    assert buffer.getvalue().startswith(b"PAR1")
+    assert target.exists()
+    assert get_path_from_metadata(metadata) == str(target)
+
+
+@pytest.mark.parametrize(
+    "open_buffer",
+    [
+        lambda path: io.BytesIO(),
+        lambda path: tempfile.SpooledTemporaryFile(),
+        lambda path: open(path / "testhf.parquet", "w+b"),
+    ],
+    ids=["BytesIO", "SpooledTemporaryFile", "file"],
+)
+def test_hfds_parquet_saver_buffer(open_buffer, tmp_path: pathlib.Path):
+    with open_buffer(tmp_path) as buffer:
+        saver = huggingface_extensions.HuggingFaceDSParquetSaver(buffer)
+        metadata = saver.save_data(Dataset.from_dict({"a": [1, 2, 3]}))
+        buffer.seek(0)
+        assert buffer.read(4) == b"PAR1"
+
     assert metadata["file_metadata"] == {}
     assert metadata["dataset_metadata"]["rows"] == 3
 
