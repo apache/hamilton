@@ -36,8 +36,9 @@ def df() -> pl.DataFrame:
     return pl.DataFrame({"a": [1, 2], "b": [3, 4]})
 
 
-def test_polars_json_path(df: pl.DataFrame, tmp_path: pathlib.Path) -> None:
-    file = tmp_path / "test.json"
+@pytest.mark.parametrize("path_type", [str, pathlib.Path])
+def test_polars_json_path(df: pl.DataFrame, tmp_path: pathlib.Path, path_type) -> None:
+    file = path_type(tmp_path / "test.json")
     write_metadata = PolarsJSONWriter(file=file).save_data(df)
     df2, read_metadata = PolarsJSONReader(source=file).load_data(pl.DataFrame)
 

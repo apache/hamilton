@@ -427,6 +427,23 @@ def test_polars_json_bytes_source(df: pl.DataFrame, writer_cls, reader_cls) -> N
     assert metadata["dataframe_metadata"]["column_names"] == ["a", "b"]
 
 
+@pytest.mark.parametrize("path_type", [str, pathlib.Path])
+@pytest.mark.parametrize(
+    ("writer_cls", "reader_cls"),
+    [(PolarsJSONWriter, PolarsJSONReader), (PolarsNDJSONWriter, PolarsNDJSONReader)],
+)
+def test_polars_json_path_metadata(
+    df: pl.DataFrame, tmp_path: pathlib.Path, writer_cls, reader_cls, path_type
+) -> None:
+    file = path_type(tmp_path / "test.json")
+    write_metadata = writer_cls(file=file).save_data(df)
+    _, read_metadata = reader_cls(source=file).load_data(pl.DataFrame)
+
+    assert write_metadata["file_metadata"]["path"] == str(file)
+    assert write_metadata["dataframe_metadata"]["rows"] == 2
+    assert read_metadata["file_metadata"]["path"] == str(file)
+
+
 def test_polars_avro(df: pl.DataFrame, tmp_path: pathlib.Path) -> None:
     file = tmp_path / "test.avro"
 
