@@ -72,6 +72,34 @@ def test_function_input_output_type_checker_rejects_wrong_pep604_union_result():
         dr.execute(["evens"], inputs={"n": 3})
 
 
+def test_function_input_output_type_checker_keeps_the_error_of_a_failing_node():
+    def average(total: int, count: int) -> float:
+        return total / count
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(average))
+        .with_adapters(default.FunctionInputOutputTypeChecker())
+        .build()
+    )
+    with pytest.raises(ZeroDivisionError):
+        dr.execute(["average"], inputs={"total": 1, "count": 0})
+
+
+def test_function_input_output_type_checker_rejects_none_from_a_successful_node():
+    def average(total: int, count: int) -> float:
+        return total / count if count else None
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(average))
+        .with_adapters(default.FunctionInputOutputTypeChecker())
+        .build()
+    )
+    with pytest.raises(TypeError, match="Node average returned a result of type .*NoneType"):
+        dr.execute(["average"], inputs={"total": 1, "count": 0})
+
+
 def _dynamic_module():
     def items() -> Parallelizable[int]:
         yield from range(3)
