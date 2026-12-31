@@ -21,7 +21,7 @@ import pandas as pd
 import pytest
 
 import hamilton.function_modifiers
-from hamilton import async_driver, base, driver, function_modifiers, models, node
+from hamilton import ad_hoc_utils, async_driver, base, driver, function_modifiers, models, node
 from hamilton.function_modifiers import does
 from hamilton.function_modifiers.dependencies import source, value
 from hamilton.function_modifiers.macros import (
@@ -712,6 +712,37 @@ def test_pipe_end_to_end_target_global():
         result["chain_1_not_using_pipe_input_target_global"]
         == result["chain_1_using_pipe_input_target_global"]
     )
+
+
+def _multiply(x: int, y: int = 10) -> int:
+    return x * y
+
+
+@pytest.mark.parametrize(
+    ("y", "expected"),
+    [(2, 14), (value(2), 14), (source("y"), 49)],
+    ids=["literal", "value", "source"],
+)
+def test_pipe_input_step_argument_named_like_the_piped_parameter(y, expected):
+    @pipe_input(step(_multiply, y=y))
+    def result(y: int) -> int:
+        return y
+
+    module = ad_hoc_utils.create_temporary_module(result)
+    dr = driver.Builder().with_modules(module).build()
+
+    assert dr.execute(["result"], inputs={"y": 7}) == {"result": expected}
+
+
+def test_pipe_output_step_reads_the_same_source_twice():
+    @pipe_output(step(_test_apply_function, bar=source("offset"), baz=source("offset")))
+    def result() -> int:
+        return 1
+
+    module = ad_hoc_utils.create_temporary_module(result)
+    dr = driver.Builder().with_modules(module).build()
+
+    assert dr.execute(["result"], inputs={"offset": 7}) == {"result": 15}
 
 
 # TODO: For multiple parameters end-to-end
