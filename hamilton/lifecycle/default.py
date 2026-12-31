@@ -366,6 +366,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
             key=CacheAdapter.nodes_history_key, default=dict()
         )
         self.used_nodes_hash: dict[str, str] = dict()
+        self.nodes_version: dict[str, str | None] = dict()
         self.cache.close()
 
         warnings.warn(
@@ -378,15 +379,18 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         )
 
     def run_before_graph_execution(self, *, graph: HamiltonGraph, **kwargs):
-        """Set `cache_vars` to all nodes if received None during `__init__`"""
+        """Set `cache_vars` to all nodes if received None during `__init__`, and store the
+        version of cached nodes
+        """
         self.cache = shelve.open(self.cache_path)
         if len(self.cache_vars) == 0:
             self.cache_vars = [n.name for n in graph.nodes]
+        self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in self.cache_vars}
 
     def run_to_execute_node(
         self, *, node_name: str, node_callable: Any, node_kwargs: dict[str, Any], **kwargs
     ):
-        """Create cache key based on node callable hash (equiv. to HamiltonNode.version) and
+        """Create cache key based on the node name, `HamiltonNode.version` and
         the node inputs (`node_kwargs`).If key in cache (cache hit), load result; else (cache miss),
         compute the node and append node name to `used_nodes_hash`.
 
@@ -397,11 +401,15 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         if node_name not in self.cache_vars:
             return node_callable(**node_kwargs)
 
-        source_of_node_callable = node_callable
-        while isinstance(source_of_node_callable, partial):  # handle partials
-            source_of_node_callable = source_of_node_callable.func
-        node_hash = graph_types.hash_function_source(source_of_node_callable)
-        cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+        # The callable of a decorated node can be a wrapper that several nodes share. The version
+        # comes from the function the user wrote.
+        node_hash = self.nodes_version.get(node_name)
+        if node_hash is None:
+            source_of_node_callable = node_callable
+            while isinstance(source_of_node_callable, partial):  # handle partials
+                source_of_node_callable = source_of_node_callable.func
+            node_hash = graph_types.hash_function_source(source_of_node_callable)
+        cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
 
         from_cache = self.cache.get(cache_key, None)
         if from_cache is not None:
@@ -424,7 +432,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         if node_hash is None:
             return
 
-        cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+        cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
         self.cache[cache_key] = result
 
     def run_after_graph_execution(self, *args, **kwargs):

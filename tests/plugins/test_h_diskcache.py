@@ -19,6 +19,7 @@ import inspect
 import pathlib
 from unittest import mock
 
+import numpy as np
 import pytest
 
 from hamilton import ad_hoc_utils, driver, graph_types, node
@@ -73,7 +74,7 @@ def test_set_result(hook: h_diskcache.DiskCacheAdapter, node_a: node.Node):
     """Hook sets value and assert value in cache"""
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
-    cache_key = (node_hash, *node_kwargs.values())
+    cache_key = (node_a.name, node_hash, *node_kwargs.values())
     result = 2
 
     hook.cache_vars = [node_a.name]
@@ -94,7 +95,7 @@ def test_get_result(hook: h_diskcache.DiskCacheAdapter, node_a: node.Node):
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
     result = 2
-    cache_key = (node_hash, *node_kwargs.values())
+    cache_key = (node_a.name, node_hash, *node_kwargs.values())
 
     hook.cache_vars = [node_a.name]
     # run_after_node_execution() would set cache
@@ -268,6 +269,88 @@ def test_eviction_keeps_running_version_after_source_edit(hook: h_diskcache.Disk
 
     h_diskcache.evict_all_except_driver(dr)
 
-    assert hook.cache.get((running_hash, 1)) == 2
-    assert hook.cache.get((running_hash, 2)) == 3
+    assert hook.cache.get(("a", running_hash, 1)) == 2
+    assert hook.cache.get(("a", running_hash, 2)) == 3
     assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == {"a": [running_hash]}
+
+
+DECORATED_NODES = {
+    "extract_fields": """
+@extract_fields({"a": int, "b": int})
+def values(x: int) -> dict:
+    return {"a": x, "b": x + 1}
+""",
+    "extract_columns": """
+@extract_columns("a", "b")
+def values(x: int) -> pd.DataFrame:
+    return pd.DataFrame({"a": [x], "b": [x + 1]})
+""",
+    "unpack_fields": """
+@unpack_fields("a", "b")
+def values(x: int) -> tuple[int, int]:
+    return x, x + 1
+""",
+    "parameterize": """
+@parameterize(a={"offset": value(0)}, b={"offset": value(1)})
+def values(x: int, offset: int) -> int:
+    return x + offset
+""",
+}
+
+
+@pytest.mark.parametrize("source", DECORATED_NODES.values(), ids=DECORATED_NODES.keys())
+def test_decorated_nodes_keep_their_own_results(tmp_path: pathlib.Path, source: str):
+    """Nodes that share a wrapper function and inputs must not share cached results, and
+    editing the decorated function must not return results of the previous version."""
+
+    def execute(source: str) -> list[int]:
+        module = ad_hoc_utils.create_module(
+            "import pandas as pd\nfrom hamilton.function_modifiers import *\n" + source
+        )
+        adapter = h_diskcache.DiskCacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        results = dr.execute(["a", "b"], inputs={"x": 1})
+        return [np.ravel(results[name]).item() for name in ("a", "b")]
+
+    assert execute(source) == [1, 2]
+    assert execute(source) == [1, 2]  # from cache
+    assert execute(source.replace("return", "x = x * 10\n    return")) == [10, 11]
+
+
+def test_parallelizable_node(tmp_path: pathlib.Path):
+    """The executor wraps the callable of a `Parallelizable` node in a `functools.partial`"""
+    module = ad_hoc_utils.create_module(
+        """
+from hamilton.htypes import Collect, Parallelizable
+
+def item(x: int) -> Parallelizable[int]:
+    yield from range(x)
+
+def doubled(item: int) -> int:
+    return item * 2
+
+def total(doubled: Collect[int]) -> int:
+    return sum(doubled)
+"""
+    )
+    for _ in range(2):
+        adapter = h_diskcache.DiskCacheAdapter(cache_path=str(tmp_path))
+        dr = (
+            driver.Builder()
+            .with_modules(module)
+            .enable_dynamic_execution(allow_experimental_mode=True)
+            .with_adapters(adapter)
+            .build()
+        )
+        assert dr.execute(["total"], inputs={"x": 3}) == {"total": 6}
+
+
+def test_evict_all_except_driver_keeps_decorated_nodes(hook: h_diskcache.DiskCacheAdapter):
+    """Decorators replace the callable, but the current version must still be recognized"""
+    module = ad_hoc_utils.create_module(
+        "from hamilton.function_modifiers import *\n" + DECORATED_NODES["parameterize"]
+    )
+    dr = driver.Builder().with_modules(module).with_adapters(hook).build()
+    dr.execute(["a", "b"], inputs={"x": 1})
+
+    assert h_diskcache.evict_all_except_driver(dr)["eviction_counter"] == 0

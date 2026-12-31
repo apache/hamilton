@@ -20,9 +20,10 @@ import pathlib
 import shelve
 from unittest import mock
 
+import numpy as np
 import pytest
 
-from hamilton import graph_types, node
+from hamilton import ad_hoc_utils, driver, graph_types, node
 from hamilton.lifecycle.default import CacheAdapter
 
 
@@ -101,7 +102,7 @@ def test_set_result(hook: CacheAdapter, node_a: node.Node):
     """Hook sets value and assert value in cache"""
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
-    cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+    cache_key = CacheAdapter.create_key(f"{node_a.name}.{node_hash}", node_kwargs)
     result = 2
 
     hook.run_before_graph_execution(graph=graph_types.HamiltonGraph([]))  # needed to open cache
@@ -123,7 +124,7 @@ def test_get_result(hook: CacheAdapter, node_a: node.Node):
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
     result = 2
-    cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+    cache_key = CacheAdapter.create_key(f"{node_a.name}.{node_hash}", node_kwargs)
 
     hook.run_before_graph_execution(graph=graph_types.HamiltonGraph([]))  # needed to open cache
     hook.cache_vars = [node_a.name]
@@ -246,3 +247,46 @@ def test_node_source_is_hashed_once_across_executions(hook: CacheAdapter, node_a
                 node_callable=node_a.callable,
             )
     assert hash_source_code.call_count == 1
+
+
+DECORATED_NODES = {
+    "extract_fields": """
+@extract_fields({"a": int, "b": int})
+def values(x: int) -> dict:
+    return {"a": x, "b": x + 1}
+""",
+    "extract_columns": """
+@extract_columns("a", "b")
+def values(x: int) -> pd.DataFrame:
+    return pd.DataFrame({"a": [x], "b": [x + 1]})
+""",
+    "unpack_fields": """
+@unpack_fields("a", "b")
+def values(x: int) -> tuple[int, int]:
+    return x, x + 1
+""",
+    "parameterize": """
+@parameterize(a={"offset": value(0)}, b={"offset": value(1)})
+def values(x: int, offset: int) -> int:
+    return x + offset
+""",
+}
+
+
+@pytest.mark.parametrize("source", DECORATED_NODES.values(), ids=DECORATED_NODES.keys())
+def test_decorated_nodes_keep_their_own_results(tmp_path: pathlib.Path, source: str):
+    """Nodes that share a wrapper function and inputs must not share cached results, and
+    editing the decorated function must not return results of the previous version."""
+
+    def execute(source: str) -> list[int]:
+        module = ad_hoc_utils.create_module(
+            "import pandas as pd\nfrom hamilton.function_modifiers import *\n" + source
+        )
+        adapter = CacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        results = dr.execute(["a", "b"], inputs={"x": 1})
+        return [np.ravel(results[name]).item() for name in ("a", "b")]
+
+    assert execute(source) == [1, 2]
+    assert execute(source) == [1, 2]  # from cache
+    assert execute(source.replace("return", "x = x * 10\n    return")) == [10, 11]
