@@ -1031,6 +1031,39 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
         assert results["total"] == 3
 
 
+def test_containers_of_different_types_are_not_mixed_up(tmp_path):
+    """The result store keeps one result per data version."""
+
+    def names() -> list:
+        return []
+
+    def prices() -> dict:
+        return {}
+
+    def pair() -> list:
+        return ["a", 1]
+
+    def counts() -> dict:
+        return {"a": 1}
+
+    def ids() -> list:
+        return [1]
+
+    def unique_ids() -> set:
+        return {1}
+
+    module = ad_hoc_utils.create_temporary_module(names, prices, pair, counts, ids, unique_ids)
+    dr = driver.Builder().with_modules(module).with_cache(path=tmp_path).build()
+    final_vars = ["names", "prices", "pair", "counts", "ids", "unique_ids"]
+    expected = dr.execute(final_vars)
+    results = dr.execute(final_vars)
+
+    check_execution(cache=dr.cache, did_not=final_vars)
+    assert results == expected
+    assert results["prices"] == {}
+    assert results["unique_ids"] == {1}
+
+
 def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
     """A new LazyFrame often gets the memory address of the one from the run before."""
     polars = pytest.importorskip("polars")

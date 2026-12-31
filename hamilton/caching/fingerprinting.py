@@ -266,6 +266,10 @@ def hash_unordered_mapping(obj, *args, depth: int = 0, **kwargs) -> str:
         bar = {"key2": 13, "key": 3}
 
         hash_mapping(foo) == hash_mapping(bar)
+
+    The hash is prefixed with a ``mapping`` tag so that ``{"a": 1}`` and the sequence ``["a", 1]``,
+    or an empty dict and an empty list, do not collide. The cache stores one result per hash, so
+    it would return the other object.
     """
 
     hashed_mapping: dict[str, str] = {}
@@ -282,7 +286,7 @@ def hash_unordered_mapping(obj, *args, depth: int = 0, **kwargs) -> str:
     buffer = b"".join(
         key.encode() + value.encode() for key, value in sorted(hashed_mapping.items())
     )
-    return _hash_bytes(buffer)
+    return _hash_bytes(b"mapping:" + buffer)
 
 
 @hash_value.register(Mapping)
@@ -315,7 +319,7 @@ def hash_mapping(obj, *, ignore_order: bool = True, depth: int = 0, **kwargs) ->
         if key_hash == UNHASHABLE or value_hash == UNHASHABLE:
             return UNHASHABLE
         parts.append(key_hash.encode() + value_hash.encode())
-    return _hash_bytes(b"".join(parts))
+    return _hash_bytes(b"mapping:" + b"".join(parts))
 
 
 @hash_value.register(Set)
@@ -324,14 +328,14 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
     create a hash of hashes.
 
     For the same objects in the set, the hashes will be the
-    same.
+    same. The hash is prefixed with a ``set`` tag, see :func:`hash_unordered_mapping`.
     """
     hashed_elems = [hash_value(elem, depth=depth + 1) for elem in obj]
     if UNHASHABLE in hashed_elems:
         return UNHASHABLE
     sorted_hashes = sorted(hashed_elems)
     buffer = b"".join(hash.encode() for hash in sorted_hashes)
-    return _hash_bytes(buffer)
+    return _hash_bytes(b"set:" + buffer)
 
 
 def _describe_pandas_values(values) -> str:

@@ -356,9 +356,20 @@ def test_hash_equals_for_different_sequence_types():
     assert list_fingerprint == tuple_fingerprint == expected_hash
 
 
+@pytest.mark.parametrize(
+    ("sequence", "mapping", "set_"),
+    [([], {}, set()), (["a", 1], {"a": 1}, {"a", 1}), ((1,), {1: 1}, frozenset([1]))],
+    ids=["empty", "list", "tuple"],
+)
+def test_hash_differs_for_sequence_mapping_and_set(sequence, mapping, set_):
+    assert len({fingerprinting.hash_value(obj) for obj in (sequence, mapping, set_)}) == 3
+    ordered_fingerprint = fingerprinting.hash_mapping(mapping, ignore_order=False)
+    assert ordered_fingerprint != fingerprinting.hash_value(sequence)
+
+
 def test_hash_ordered_mapping():
     obj = {0: True, "key": "value", 17.0: None}
-    expected_hash = "zX6MzhWGAOvxateHIPxOvA=="
+    expected_hash = "2i2uvNMdMZIHSzkLvAte6g=="
     fingerprint = fingerprinting.hash_mapping(obj, ignore_order=False)
     assert fingerprint == expected_hash
 
@@ -373,7 +384,7 @@ def test_hash_mapping_where_order_matters():
 
 def test_hash_unordered_mapping():
     obj = {0: True, "key": "value", 17.0: None}
-    expected_hash = "4cnTFA4MEEzmBN4a04k6tA=="
+    expected_hash = "sabsLQgGqcaN9kjCgHrScQ=="
     fingerprint = fingerprinting.hash_mapping(obj, ignore_order=True)
     assert fingerprint == expected_hash
 
@@ -388,7 +399,7 @@ def test_hash_mapping_where_order_doesnt_matter():
 
 def test_hash_set():
     obj = {0, True, "key", "value", 17.0, None}
-    expected_hash = "mswHhNBBYN5mv6i-LcEeVw=="
+    expected_hash = "jZyn-pNuFwxTzh6YiMAVMw=="
     fingerprint = fingerprinting.hash_set(obj)
     assert fingerprint == expected_hash
 
@@ -445,7 +456,7 @@ def test_hash_sequence_md5_fallback(obj, expected_hash):
 @pytest.mark.usefixtures("force_md5_backend")
 def test_hash_ordered_mapping_md5_fallback():
     obj = {0: True, "key": "value", 17.0: None}
-    expected_hash = "GyxyI9-pq-EJJvSAIN509g=="
+    expected_hash = "uXahVNRtosa1RUadtsTXdA=="
     fingerprint = fingerprinting.hash_mapping(obj, ignore_order=False)
     assert fingerprint == expected_hash
 
@@ -453,7 +464,7 @@ def test_hash_ordered_mapping_md5_fallback():
 @pytest.mark.usefixtures("force_md5_backend")
 def test_hash_unordered_mapping_md5_fallback():
     obj = {0: True, "key": "value", 17.0: None}
-    expected_hash = "cDuuL2eA3DaSWlWW3u7o9g=="
+    expected_hash = "jhIYcCJ0MoEeJNlR-GxNSg=="
     fingerprint = fingerprinting.hash_mapping(obj, ignore_order=True)
     assert fingerprint == expected_hash
 
@@ -461,7 +472,7 @@ def test_hash_unordered_mapping_md5_fallback():
 @pytest.mark.usefixtures("force_md5_backend")
 def test_hash_set_md5_fallback():
     obj = {0, True, "key", "value", 17.0, None}
-    expected_hash = "E_f_tjbi6qn7KL3NUCZayg=="
+    expected_hash = "jftB1m-8aqkkySmMmQ0Ggw=="
     fingerprint = fingerprinting.hash_set(obj)
     assert fingerprint == expected_hash
 
