@@ -462,3 +462,15 @@ def test_extract_columns_fill_with_no_columns() -> None:
     dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
 
     assert dr.execute(["df"])["df"].collect().to_dict(as_series=False) == {"b": []}
+
+
+@pytest.mark.filterwarnings("ignore::polars.exceptions.PerformanceWarning")
+def test_extract_columns_fill_with_series() -> None:
+    @extract_columns("b", fill_with=pl.Series("other", [3, 4]))
+    def df() -> pl.LazyFrame:
+        return pl.LazyFrame({"a": [1, 2]})
+
+    dr = driver.Builder().with_modules(ad_hoc_utils.create_temporary_module(df)).build()
+    result = dr.execute(["df", "b"])
+
+    assert result["df"].select(result["b"]).collect().to_dict(as_series=False) == {"b": [3, 4]}

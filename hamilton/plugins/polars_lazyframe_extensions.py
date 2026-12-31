@@ -50,7 +50,7 @@ def get_column_polars_lazyframe(df: pl.LazyFrame, column_name: str) -> pl.Expr:
 def fill_with_scalar_polars_lazyframe(
     df: pl.LazyFrame, column_name: str, scalar_value: Any
 ) -> pl.LazyFrame:
-    if not isinstance(scalar_value, pl.Expr):
+    if not isinstance(scalar_value, (pl.Expr, pl.Series)):
         # a literal alone would add a row to a dataframe without columns
         scalar_value = pl.repeat(pl.lit(scalar_value), pl.len())
     return df.with_columns(scalar_value.alias(column_name))
