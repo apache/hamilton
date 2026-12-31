@@ -241,6 +241,22 @@ def test_PandasDataFrameResult_build_result_errors(outputs):
 
 
 @pytest.mark.parametrize(
+    "outputs",
+    [
+        {"t": pd.DataFrame({"x": [1, 2]}), "t.x": 7},
+        {"t.x": 7, "t": pd.DataFrame({"x": [1, 2]})},
+        {"t": pd.DataFrame({"x": [1, 2]}), "t.x": pd.Series([7, 8])},
+        {"t.x": pd.Series([7, 8]), "t": pd.DataFrame({"x": [1, 2]})},
+        {"t": pd.DataFrame([[1, 2]], columns=["x", "x"]), "other": 7},
+    ],
+    ids=["scalar-last", "scalar-first", "series-last", "series-first", "duplicate-columns"],
+)
+def test_PandasDataFrameResult_rejects_duplicate_output_names(outputs):
+    with pytest.raises(ValueError, match=r"t\.x already exists"):
+        base.PandasDataFrameResult.build_result(**outputs)
+
+
+@pytest.mark.parametrize(
     ("outputs", "expected_result"),
     [
         (

@@ -247,22 +247,25 @@ class PandasDataFrameResult(ResultMixin):
     def build_dataframe_with_dataframes(outputs: dict[str, Any]) -> pd.DataFrame:
         """Builds a dataframe from the outputs in an "outer join" manner based on index.
 
-        The behavior of pd.Dataframe(outputs) is that it will do an outer join based on indexes of the Series passed in.
-        To handle dataframes, we unpack the dataframe into a dict of series, check to ensure that no columns are
-        redefined in a rolling fashion going in order of the outputs requested. This then results in an "enlarged"
-        outputs dict that is then passed to pd.Dataframe(outputs) to get the final dataframe.
+        Each DataFrame column gets the output name ``<output>.<column>``. We preserve
+        the requested output order and let pandas align the Series by index.
 
         :param outputs: The outputs to build the dataframe from.
         :return: A dataframe with the outputs.
+        :raises ValueError: If two columns would have the same name after unpacking.
         """
 
-        def get_output_name(output_name: str, column_name: str) -> str:
-            """Add function prefix to columns.
-            Note this means that they stop being valid python identifiers due to the `.` in the string.
-            """
-            return f"{output_name}.{column_name}"
-
         flattened_outputs = {}
+
+        def add_output(name: str, value: Any) -> None:
+            """Insert one result column, rejecting duplicate names before any value is lost."""
+            if name in flattened_outputs:
+                raise ValueError(
+                    f"Column {name} already exists in the output. "
+                    "Please rename the output or the DataFrame column to avoid this error."
+                )
+            flattened_outputs[name] = value
+
         for name, output in outputs.items():
             if isinstance(output, pd.DataFrame):
                 if logger.isEnabledFor(logging.DEBUG):
@@ -270,27 +273,10 @@ class PandasDataFrameResult(ResultMixin):
                         f"Unpacking dataframe {name} into dict of series with columns {list(output.columns)}."
                     )
 
-                df_dict = {
-                    get_output_name(name, col_name): col_value
-                    for col_name, col_value in output.to_dict(orient="series").items()
-                }
-                flattened_outputs.update(df_dict)
-            elif isinstance(output, pd.Series):
-                if name in flattened_outputs:
-                    raise ValueError(
-                        f"Series {name} already exists in the output. "
-                        f"Please rename the series to avoid this error, or determine from where the initial series is "
-                        f"being added; it may be coming from a dataframe that is being unpacked."
-                    )
-                flattened_outputs[name] = output
+                for column, series in output.items():
+                    add_output(f"{name}.{column}", series)
             else:
-                if name in flattened_outputs:
-                    raise ValueError(
-                        f"Non series output {name} already exists in the output. "
-                        f"Please rename this output to avoid this error, or determine from where the initial value is "
-                        f"being added; it may be coming from a dataframe that is being unpacked."
-                    )
-                flattened_outputs[name] = output
+                add_output(name, output)
 
         return pd.DataFrame(flattened_outputs)
 
