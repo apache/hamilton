@@ -296,6 +296,16 @@ class parameterize(base.NodeExpander):
                         **{parameter: val.value for parameter, val in literal_dependencies.items()},
                     ),
                     input_types=new_input_types,
+                    bound_arguments=(
+                        *node_.bound_arguments,
+                        *parameterization,
+                        *(
+                            literal_dependencies[parameter].value
+                            if parameter in literal_dependencies
+                            else dependency
+                            for parameter, dependency in parameterization.items()
+                        ),
+                    ),
                     include_refs=False,  # Include refs is here as this is earlier than compile time
                     # TODO -- figure out why this isn't getting replaced later...
                 )
@@ -672,7 +682,14 @@ class extract_columns(base.SingleNodeNodeTransformer):
                             assert col in df_generated
                 return df_generated
 
-        output_nodes = [node_.copy_with(callabl=df_generator)]
+        output_nodes = [
+            node_.copy_with(
+                callabl=df_generator,
+                bound_arguments=node_.bound_arguments
+                if self.fill_with is None
+                else (*node_.bound_arguments, self.fill_with),
+            )
+        ]
         output_type = node_.type
         series_type = registry.get_column_type_from_df_type(output_type)
         for column in self.columns:
@@ -915,7 +932,14 @@ class extract_fields(base.SingleNodeNodeTransformer):
                             dict_generated[field] = self.fill_with
                 return dict_generated
 
-        output_nodes = [node_.copy_with(callabl=dict_generator)]
+        output_nodes = [
+            node_.copy_with(
+                callabl=dict_generator,
+                bound_arguments=node_.bound_arguments
+                if self.fill_with is None
+                else (*node_.bound_arguments, self.fill_with),
+            )
+        ]
 
         for field, field_type in self.resolved_fields.items():
             doc_string = base_doc  # default doc string of base function.

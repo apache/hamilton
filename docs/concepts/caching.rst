@@ -59,7 +59,7 @@ Understanding the ``cache_key`` is important to understand why a node is recompu
 
 - ``node_name``: name of the node
 - ``code_version``: version of the node's code
-- ``dependencies_data_versions``: ``data_version`` of each dependency of the node
+- ``dependencies_data_versions``: ``data_version`` of each dependency of the node. If a decorator or materializer passes values to the node, such as ``value(3)`` in ``@parameterize`` or ``path=`` in ``from_.csv()``, their ``data_version`` is stored under ``<bound_arguments>``.
 
 .. code-block:: json
 
@@ -409,6 +409,26 @@ Despite editing the nested ``_increment()``, we get the same ``code_version`` be
 In that case, ``foo()`` should return ``13 + 2`` instead of ``13 + 1``. Unaware of the change in ``_increment()``, the cache will find a ``cache_key`` match and return ``13 + 1``.
 
 A solution is to set the caching behavior to ``RECOMPUTE`` to force execute ``foo()``. Another is to delete stored metadata or results to force re-execution.
+
+Arguments of decorators and materializers
+-----------------------------------------
+
+Values that a decorator or materializer passes to a node, such as ``value(3)`` in ``@parameterize``, ``path=`` in ``from_.csv()``, a validator or the ``combine=`` of ``to.csv()``, are part of the ``cache_key`` too. If you change one, the node is executed again. They are versioned once per run:
+
+- Functions and classes, such as a custom data loader, count with their source code. A class also counts with the source code of its base classes.
+- Mappings count with their order, unlike in the ``data_version`` of a result.
+- Other objects count with their type and their content.
+
+Some changes aren't noticed. Use the ``RECOMPUTE`` behavior or delete the cache after them:
+
+- a value that a function gets from its closure
+- the content of an object that can't be pickled, such as a database connection. Only its type counts.
+- an edited class, if the argument is an instance of it. Validators and result builders are an exception.
+
+.. note::
+
+    Before these arguments were part of the ``cache_key``, a changed argument could return an old result. Nodes that have such arguments are executed once more after you upgrade.
+
 
 Data version
 ------------

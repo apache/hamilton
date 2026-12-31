@@ -255,6 +255,12 @@ class LoadFromDecorator(NodeInjector):
             namespace=(
                 (namespace, "load_data") if namespace else ("load_data",)
             ),  # We want no namespace in this case
+            bound_arguments=(
+                loader_cls,
+                dependencies,
+                *resolved_kwargs,
+                *resolved_kwargs.values(),
+            ),
         )
 
         # the filter node is the node that takes the data from the data source, filters out
@@ -596,6 +602,12 @@ class SaveToDecorator(SingleNodeNodeTransformer):
                 "hamilton.data_saver.sink": f"{saver_cls.name()}",
                 "hamilton.data_saver.classname": f"{saver_cls.__qualname__}",
             },
+            bound_arguments=(
+                saver_cls,
+                dependencies,
+                *resolved_kwargs,
+                *resolved_kwargs.values(),
+            ),
         )
         return save_node
 
