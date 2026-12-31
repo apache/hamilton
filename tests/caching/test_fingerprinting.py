@@ -591,6 +591,22 @@ def test_hash_numpy_object_array_uses_cells_of_all_blocks(cell):
     assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
 
 
+def test_hash_numpy_object_array_keeps_the_type_of_a_sequence_cell():
+    a = np.empty(1, dtype=object)
+    b = np.empty(1, dtype=object)
+    a[0] = [1]
+    b[0] = (1,)
+
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
+def test_hash_numpy_object_array_that_contains_itself_is_unhashable():
+    a = np.empty(1, dtype=object)
+    a[0] = a
+
+    assert fingerprinting.hash_value(a) == fingerprinting.UNHASHABLE
+
+
 def test_hash_numpy_object_array_propagates_unhashable_cell():
     a = np.array([object()], dtype=object)
     assert fingerprinting.hash_value(a) == fingerprinting.UNHASHABLE

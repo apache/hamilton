@@ -435,7 +435,12 @@ def _hash_cell_block(cells: list, depth: int) -> str:
         if sum(lengths) <= _BLOCK_MAX_CHARS:
             types = bytes(map(_PRIMITIVE_CODES.__getitem__, map(type, cells)))
             return _hash_bytes(types + lengths.tobytes() + "".join(texts).encode())
-    return hash_sequence(cells, depth=depth)
+    block_hash = hash_sequence(cells, depth=depth)
+    if block_hash == UNHASHABLE:
+        return UNHASHABLE
+    # hash_sequence gives [1] and (1,) the same hash, but a node can tell the cells apart
+    types = ",".join(type(cell).__qualname__ for cell in cells)
+    return _hash_bytes(f"{types}:{block_hash}".encode())
 
 
 @hash_value.register(h_databackends.AbstractNumpyArray)
@@ -448,6 +453,9 @@ def hash_numpy_array(obj, *args, depth: int = 0, **kwargs) -> str:
     """
     metadata = f"{obj.shape}:{obj.dtype}".encode()
     if obj.dtype.hasobject:
+        # a cell can be the array itself
+        if depth > MAX_DEPTH:
+            return UNHASHABLE
         # the buffer holds references to the cells instead of their values
         cells = obj.ravel()
         block_hashes = []
