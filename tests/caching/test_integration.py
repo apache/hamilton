@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import enum
 import itertools
 from pathlib import Path
 
@@ -32,6 +33,8 @@ from hamilton.execution.executors import (
     SynchronousLocalTaskExecutor,
 )
 from hamilton.function_modifiers import cache as cache_decorator
+from hamilton.function_modifiers import datasaver
+from hamilton.htypes import Collect, Parallelizable
 
 # `metadata_store` and `result_store` are imported but not directly used because they
 # are pytest fixtures automatically provided to tests
@@ -445,6 +448,61 @@ def test_caching_pandas_dataframe(tmp_path):
     check_results_exist_in_store(cache, ["A", "B"])
 
 
+class Unit(enum.Enum):
+    METER = "m"
+    FOOT = "ft"
+
+
+def test_nodes_with_enum_values_are_cached(tmp_path):
+    def chosen_unit(unit: Unit) -> Unit:
+        return unit
+
+    def label(chosen_unit: Unit) -> str:
+        return f"[{chosen_unit.value}]"
+
+    module = ad_hoc_utils.create_temporary_module(chosen_unit, label)
+
+    def run(unit):
+        cache = HamiltonCacheAdapter(path=tmp_path)
+        results = execute_dataflow(
+            module=module, cache=cache, final_vars=["label"], inputs={"unit": unit}
+        )
+        return cache, results["label"]
+
+    cache, result = run(Unit.METER)
+    check_execution(cache=cache, did=["chosen_unit", "label"])
+    assert result == "[m]"
+
+    cache, result = run(Unit.METER)
+    check_execution(cache=cache, did_not=["chosen_unit", "label"])
+    assert result == "[m]"
+
+    cache, result = run(Unit.FOOT)
+    check_execution(cache=cache, did=["chosen_unit", "label"])
+    assert result == "[ft]"
+
+
+class Scale(enum.Enum):
+    __slots__ = ("_name_", "_value_")
+    SMALL = 1
+    LARGE = 2
+
+
+def test_nodes_with_slotted_enum_values_get_their_own_result(tmp_path):
+    def size(scale: Scale) -> int:
+        return scale.value
+
+    module = ad_hoc_utils.create_temporary_module(size)
+    for scale in Scale:
+        results = execute_dataflow(
+            module=module,
+            cache=HamiltonCacheAdapter(path=tmp_path),
+            final_vars=["size"],
+            inputs={"scale": scale},
+        )
+        assert results["size"] == scale.value
+
+
 def test_recompute_behavior(tmp_path):
     cache = HamiltonCacheAdapter(path=tmp_path)
     module = ad_hoc_utils.create_temporary_module(node_A(), node_B_depends_on_A())
@@ -502,6 +560,128 @@ def test_recompute_refreshes_persistent_cache_for_later_default_runs(tmp_path):
     resumed = driver.Builder().with_modules(module).with_cache(path=cache_path).build()
     assert resumed.execute(["rendered"], inputs=inputs) == {"rendered": "read:fresh"}
     check_execution(resumed.cache, did_not=["source_text", "rendered"])
+
+
+@pytest.mark.parametrize("legacy_metadata", [False, True], ids=["new_cache", "legacy_cache"])
+def test_saver_cache_keeps_metadata_for_each_destination(tmp_path, legacy_metadata):
+    @datasaver()
+    def save_orders(destination: str) -> dict:
+        path = Path(destination)
+        with path.open("a", encoding="utf-8") as output:
+            output.write("order-1\n")
+        return {"path": destination, "writes": len(path.read_text(encoding="utf-8").splitlines())}
+
+    module = ad_hoc_utils.create_temporary_module(save_orders)
+
+    def build(behavior="default"):
+        return (
+            driver.Builder()
+            .with_modules(module)
+            .with_cache(path=tmp_path / "cache", default_saver_behavior=behavior)
+            .build()
+        )
+
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    dr = build()
+
+    def execute(active_driver, path):
+        return active_driver.execute(["save_orders"], inputs={"destination": str(path)})[
+            "save_orders"
+        ]
+
+    first_result = execute(dr, first)
+    assert first_result == {"path": str(first), "writes": 1}
+    assert execute(dr, second) == {"path": str(second), "writes": 1}
+
+    if legacy_metadata:
+        # Both inputs used to share the first result via the saver name.
+        cache = dr.cache
+        run_id = cache.last_run_id
+        cache_key = cache.get_cache_key(run_id, "save_orders")
+        cache.result_store.set("save_orders__metadata", first_result)
+        cache.metadata_store.set(
+            cache_key=cache_key,
+            data_version="save_orders__metadata",
+            run_id=run_id,
+            node_name="save_orders",
+            code_version=cache.code_versions[run_id]["save_orders"],
+        )
+
+    expected_writes = 2 if legacy_metadata else 1
+    assert execute(build(), second) == {"path": str(second), "writes": expected_writes}
+    hit = build()
+    assert execute(hit, second) == {"path": str(second), "writes": expected_writes}
+    events = hit.cache.logs(hit.cache.last_run_id, level="debug")["save_orders"]
+    assert not any(event.event_type == CachingEventType.SET_RESULT for event in events)
+    assert second.read_text(encoding="utf-8").splitlines() == ["order-1"] * expected_writes
+
+    refreshed = {"path": str(second), "writes": expected_writes + 1}
+    assert execute(build("recompute"), second) == refreshed
+    assert execute(build(), second) == refreshed
+    assert execute(build(), first) == first_result
+    assert first.read_text(encoding="utf-8") == "order-1\n"
+
+
+def test_recomputed_saver_preserves_history_and_reuses_stable_path(tmp_path):
+    writes = []
+
+    @datasaver()
+    def save_orders() -> dict:
+        writes.append("order")
+        return {"path": "orders.txt", "writes": len(writes)}
+
+    def write_count(save_orders: dict) -> int:
+        return save_orders["writes"]
+
+    def export_path(save_orders: dict) -> str:
+        return save_orders["path"]
+
+    def link(export_path: str) -> str:
+        return f"download/{export_path}"
+
+    dr = (
+        driver.Builder()
+        .with_modules(
+            ad_hoc_utils.create_temporary_module(save_orders, write_count, export_path, link)
+        )
+        .with_cache(path=tmp_path, default_saver_behavior="recompute")
+        .build()
+    )
+    assert dr.execute(["write_count", "link"]) == {"write_count": 1, "link": "download/orders.txt"}
+    first_version = dr.cache.get_data_version(dr.cache.last_run_id, "save_orders")
+    assert dr.execute(["write_count", "link"]) == {"write_count": 2, "link": "download/orders.txt"}
+    check_execution(dr.cache, did=["save_orders", "write_count", "export_path"], did_not=["link"])
+    assert dr.cache.result_store.get(first_version) == {"path": "orders.txt", "writes": 1}
+
+
+def test_cached_parallel_saver_returns_each_items_metadata(tmp_path):
+    saved = []
+
+    def item() -> Parallelizable[int]:
+        yield from range(3)
+
+    @datasaver()
+    def save_item(item: int) -> dict:
+        saved.append(item)
+        return {"id": item}
+
+    def saved_ids(save_item: Collect[dict]) -> list:
+        return sorted(metadata["id"] for metadata in save_item)
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(item, save_item, saved_ids))
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_remote_executor(SynchronousLocalTaskExecutor())
+        # A cached collector would hide which metadata each task returned.
+        .with_cache(path=tmp_path, default_saver_behavior="default", recompute=["saved_ids"])
+        .build()
+    )
+
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert dr.execute(["saved_ids"]) == {"saved_ids": [0, 1, 2]}
+    assert sorted(saved) == [0, 1, 2]
 
 
 def test_disable_behavior(tmp_path):
@@ -849,6 +1029,29 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
     for _ in range(2):
         results = execute_dataflow(module=module, cache=cache, final_vars=["total"])
         assert results["total"] == 3
+
+
+def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
+    """A new LazyFrame often gets the memory address of the one from the run before."""
+    polars = pytest.importorskip("polars")
+
+    def data(limit: int) -> polars.LazyFrame:
+        return polars.LazyFrame({"x": range(10)}).filter(polars.col("x") >= limit)
+
+    def rows(data: polars.LazyFrame) -> int:
+        return data.collect().height
+
+    module = ad_hoc_utils.create_temporary_module(data, rows)
+    dr = driver.Builder().with_modules(module).with_cache(path=str(tmp_path)).build()
+
+    results = [dr.execute(["rows"], inputs={"limit": limit})["rows"] for limit in range(10)]
+    assert results == [10 - limit for limit in range(10)]
+
+    # the same input still comes from the cache
+    assert dr.execute(["rows"], inputs={"limit": 3}) == {"rows": 7}
+    logs = dr.cache.logs(run_id=dr.cache.last_run_id, level="debug")
+    events = [event.event_type for name in ("data", "rows") for event in logs[name]]
+    assert CachingEventType.EXECUTE_NODE not in events
 
 
 def test_unhashable_result_persists_across_drivers_and_refresh(tmp_path):

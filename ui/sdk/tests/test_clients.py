@@ -82,3 +82,48 @@ def test_async_flush_succeeds_on_2xx():
             await client.flush(batch)
 
     asyncio.run(run())
+
+
+def test_async_worker_survives_failed_periodic_flush(caplog):
+    """A periodic flush that raises must not kill the worker task: the failed
+    batch is dropped and logged, and updates queued afterwards are still sent."""
+
+    async def run():
+        client = _make_client()
+        client.max_batch_size = 1
+        sent = []
+        attempts = 0
+
+        async def flaky_flush(batch):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise aiohttp.ClientResponseError(
+                    request_info=MagicMock(), history=(), status=500, message="HTTP 500"
+                )
+            sent.extend(batch)
+
+        client.flush = flaky_flush
+        worker = asyncio.create_task(client.worker())
+        try:
+            await client.data_queue.put(
+                {"dag_run_id": 1, "attributes": [], "task_updates": [{"node_name": "lost"}]}
+            )
+            await client.data_queue.put(
+                {"dag_run_id": 1, "attributes": [], "task_updates": [{"node_name": "sent"}]}
+            )
+
+            async def wait_for_sent():
+                while not sent:
+                    await asyncio.sleep(0.001)
+
+            await asyncio.wait_for(wait_for_sent(), timeout=5)
+            assert not worker.done()
+            assert [u["node_name"] for item in sent for u in item["task_updates"]] == ["sent"]
+            assert "keeping the worker alive" in caplog.text
+        finally:
+            worker.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await worker
+
+    asyncio.run(run())

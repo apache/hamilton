@@ -39,8 +39,10 @@ import base64
 import datetime
 import functools
 import logging
+import re
 import sys
 from collections.abc import Mapping, Sequence, Set
+from enum import Enum
 from typing import TYPE_CHECKING
 
 from hamilton.experimental import h_databackends
@@ -170,9 +172,15 @@ def hash_repr(obj, *args, **kwargs) -> str:
     While `.__repr__()` might not be implemented for all classes, the function
     `repr()` will handle it, along with exceptions, to always return a value.
 
+    A representation such as ``<_io.StringIO object at 0x7f00>`` only has the memory address,
+    which the next object can get as well. Such an object is unhashable.
+
     Primitive type returns a hash and doesn't have to handle depth.
     """
-    return hash_primitive(repr(obj))
+    representation = repr(obj)
+    if re.search(r" at 0x[0-9a-fA-F]+", representation):
+        return UNHASHABLE
+    return hash_primitive(representation)
 
 
 # we need to use explicit multiple registration because older Python
@@ -191,6 +199,32 @@ def hash_primitive(obj, *args, **kwargs) -> str:
     Primitive type returns a hash and doesn't have to handle depth.
     """
     return _hash_bytes(f"{type(obj).__name__}:{obj}".encode())
+
+
+@hash_value.register(Enum)
+def hash_enum(obj, *args, depth: int = 0, **kwargs) -> str:
+    """Hash the class, the name, the value and any other attribute or slot of an enum member.
+
+    The base case can't do this because `__objclass__` holds the class itself, which is
+    unhashable. `_sort_order_` is only the position of the member, and `_inverted_` appears
+    on a flag once ``~`` was used on it.
+
+    Members that are also an int or a str, such as ``IntEnum``, use :func:`hash_primitive`.
+    """
+    if depth > MAX_DEPTH:
+        return UNHASHABLE
+
+    # the state is a tuple of `__dict__` and the slots if the class or a mixin has `__slots__`
+    state = object.__getstate__(obj)
+    parts = state if isinstance(state, tuple) else (state,)
+    skipped = ("__objclass__", "_sort_order_", "_inverted_")
+    attributes = {k: v for part in parts if part for k, v in part.items() if k not in skipped}
+    hashed_attributes = hash_value(attributes, depth=depth + 1)
+    # See hash_sequence: an unhashable part must not fold into a structural hash.
+    if hashed_attributes == UNHASHABLE:
+        return UNHASHABLE
+    cls = type(obj)
+    return _hash_bytes(f"{cls.__module__}.{cls.__qualname__}:{hashed_attributes}".encode())
 
 
 @hash_value.register(bytes)
@@ -300,6 +334,28 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
     return _hash_bytes(buffer)
 
 
+def _describe_pandas_values(values) -> str:
+    """Describe the dtype of a pandas Series or Index.
+
+    Neither ``str(dtype)`` nor the row hashes include the categories, their order, or
+    whether an object column holds dates, numbers or strings.
+    """
+    import pandas as pd
+
+    dtype = values.dtype
+    if isinstance(dtype, pd.CategoricalDtype):
+        return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
+    if dtype == object:
+        return f"{dtype}:{pd.api.types.infer_dtype(values)}"
+    return str(dtype)
+
+
+def _describe_pandas_index(index) -> str:
+    """Describe the names, dtypes (including a time zone) and frequency of an index."""
+    levels = [_describe_pandas_values(level) for level in getattr(index, "levels", [index])]
+    return f"{list(index.names)}:{levels}:{getattr(index, 'freq', None)}"
+
+
 @hash_value.register(h_databackends.AbstractPandasDataFrame)
 @hash_value.register(h_databackends.AbstractPandasColumn)
 def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
@@ -307,9 +363,10 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
 
     ``pandas.util.hash_pandas_object`` computes a uint64 hash per row in a
     single vectorized pass; we hash that buffer in one shot rather than
-    iterating over rows in Python. Column names and dtypes (the schema) are
-    folded in so that frames carrying identical cell values under different
-    schemas do not collide.
+    iterating over rows in Python. The names and dtypes of the columns and of
+    the index (the schema) are folded in so that frames carrying identical cell
+    values under different schemas do not collide. So are the ``attrs``, and an
+    object with ``attrs`` that can't be hashed has no fingerprint.
 
     The hash is order-sensitive: reordering rows changes the per-row hash
     buffer and therefore the fingerprint.
@@ -322,9 +379,17 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         # object cells such as list, dict, set or ndarray can't be hashed by pandas
         return UNHASHABLE
     if hasattr(obj, "columns"):
-        schema = f"{list(obj.columns)}:{[str(dtype) for dtype in obj.dtypes]}"
+        dtypes = [_describe_pandas_values(column) for _, column in obj.items()]
+        schema = f"{list(obj.columns)}:{dtypes}:{_describe_pandas_index(obj.columns)}"
     else:
-        schema = f"{getattr(obj, 'name', None)}:{obj.dtype}"
+        schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
+    # an Index has no index of its own and no attrs
+    schema += f":{_describe_pandas_index(getattr(obj, 'index', obj))}"
+    if attrs := getattr(obj, "attrs", None):
+        hashed_attrs = hash_value(attrs, depth=depth + 1)
+        if hashed_attrs == UNHASHABLE:
+            return UNHASHABLE
+        schema += f":{hashed_attrs}"
     return _hash_bytes(schema.encode() + row_hashes)
 
 
