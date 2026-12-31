@@ -584,14 +584,15 @@ class HamiltonCacheAdapter(
         else:
             cache_key = self.cache_keys[run_id].get(node_name, SENTINEL)
 
-        cache_key = cache_key if cache_key is not SENTINEL else None
+        is_hit = cache_key is not SENTINEL
+        cache_key = cache_key if is_hit else None
         self._log_event(
             run_id=run_id,
             node_name=node_name,
             task_id=task_id,
             actor="adapter",
             event_type=CachingEventType.GET_CACHE_KEY,
-            msg="hit" if cache_key is not SENTINEL else "miss",
+            msg="hit" if is_hit else "miss",
             value=cache_key,
         )
         return cache_key
