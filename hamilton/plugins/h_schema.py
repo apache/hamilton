@@ -123,6 +123,11 @@ def diff_schemas(
         }
 
     """
+    # schema metadata always changes with the node's code, so drop it unless it should be checked
+    if not check_schema_metadata:
+        current_schema = current_schema.remove_metadata()
+        reference_schema = reference_schema.remove_metadata()
+
     # if schemas are equal, return an empty diff
     if current_schema.equals(
         reference_schema, check_metadata=(check_schema_metadata or check_field_metadata)

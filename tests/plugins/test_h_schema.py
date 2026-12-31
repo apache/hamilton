@@ -305,7 +305,7 @@ def test_schema_metadata_is_ignored_when_only_checking_field_metadata(
         schema1.with_metadata(metadata1), schema1, check_field_metadata=True
     )
 
-    assert h_schema.human_readable_diff(schema_diff) == {}
+    assert schema_diff == {}
 
 
 def test_pyarrow_schema_equals_json_schema(schema1: pyarrow.Schema, metadata1: dict):
