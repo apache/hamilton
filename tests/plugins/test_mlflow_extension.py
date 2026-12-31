@@ -192,6 +192,24 @@ def test_mlflow_unsupported_flavor(fitted_sklearn_model: BaseEstimator, tmp_path
         loader.load_data(LinearRegression)
 
 
+def test_mlflow_module_that_is_not_a_flavor(fitted_sklearn_model: BaseEstimator, tmp_path: Path):
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/mlflow.db")
+    with mlflow.start_run():
+        metadata = MLFlowModelSaver(flavor="sklearn").save_data(fitted_sklearn_model)
+
+    with pytest.raises(ImportError, match="Flavor models is unsupported"):
+        MLFlowModelSaver(flavor="models").save_data(fitted_sklearn_model)
+
+    loader = MLFlowModelLoader(model_uri=metadata["model_uri"], flavor="tracking")
+    with pytest.raises(ImportError, match="Flavor tracking is unsupported"):
+        loader.load_data(LinearRegression)
+
+
+def test_mlflow_infer_flavor_of_builtin_type():
+    with pytest.raises(ImportError, match="Flavor builtins is unsupported"):
+        MLFlowModelSaver().save_data({"a": 1})
+
+
 def test_mlflow_handle_saver_kwargs():
     path = "tmp/path"
     flavor = "sklearn"

@@ -64,7 +64,7 @@ class MLFlowModelSaver(DataSaver):
         else:
             # infer the flavor from the base module of the data class
             # for example, extract `sklearn` from `sklearn.linear_model._base`
-            flavor, _, _ = data.__module__.partition(".")
+            flavor, _, _ = type(data).__module__.partition(".")
 
         # pass flavor as module, this suports standard flavors `like mlflow.sklearn`
         # but also supports custom flavors like `my_flavor` that implements save(), log(), load()
@@ -74,6 +74,8 @@ class MLFlowModelSaver(DataSaver):
             # retrieve the `mlflow.FLAVOR` submodule to `.log_model()`
             try:
                 flavor_module = getattr(mlflow, flavor)
+                # other mlflow modules, such as mlflow.models, do not have it
+                flavor_module.log_model  # noqa: B018
             except (AttributeError, ImportError) as e:
                 raise ImportError(f"Flavor {flavor} is unsupported by MLFlow") from e
 
@@ -195,6 +197,8 @@ class MLFlowModelLoader(DataLoader):
             # retrieve the `mlflow.FLAVOR` submodule to `.log_model()`
             try:
                 flavor_module = getattr(mlflow, flavor)
+                # other mlflow modules, such as mlflow.models, do not have it
+                flavor_module.load_model  # noqa: B018
             except (AttributeError, ImportError) as e:
                 raise ImportError(f"Flavor {flavor} is unsupported by MLFlow") from e
 
