@@ -41,7 +41,7 @@ from urllib.parse import urlencode
 import aiohttp
 import requests
 from requests import HTTPError
-from requests.exceptions import ConnectTimeout, RequestException
+from requests.exceptions import ConnectTimeout
 
 from hamilton_sdk.api.projecttypes import GitInfo
 from hamilton_sdk.tracking.utils import make_json_safe
@@ -282,36 +282,47 @@ class BasicSynchronousHamiltonClient(HamiltonClient):
     def flush(self, batch, *, raise_on_error=True):
         """Send queued updates, isolating individual run failures in the worker."""
         logger.debug("Flushing batch: %d", len(batch))
-        for dag_run_id in {item["dag_run_id"] for item in batch}:
-            attributes_list, task_updates_list = create_batch(batch, dag_run_id)
-            payload = {
-                "attributes": make_json_safe(attributes_list),
-                "task_updates": make_json_safe(task_updates_list),
-            }
-            for attempt in range(2):
-                try:
-                    response = requests.put(
-                        f"{self.base_url}/dag_runs_bulk?dag_run_id={dag_run_id}",
-                        json=payload,
-                        headers=self._common_headers(),
-                        verify=self.verify,
-                        timeout=(5, 30),
-                    )
-                    response.raise_for_status()
-                except RequestException as error:
-                    # Retrying is safe before a connection was established. The server
-                    # appends attributes, so a request with an unknown outcome could duplicate them.
-                    if attempt == 0 and isinstance(error, ConnectTimeout):
+        updates_by_run = defaultdict(list)
+        for item in batch:
+            try:
+                updates_by_run[item["dag_run_id"]].append(item)
+            except (KeyError, TypeError):
+                if raise_on_error:
+                    raise
+                logger.exception("Failed to group a task update by DAG run")
+
+        for dag_run_id, updates in updates_by_run.items():
+            try:
+                attributes_list, task_updates_list = create_batch(updates, dag_run_id)
+                payload = {
+                    "attributes": make_json_safe(attributes_list),
+                    "task_updates": make_json_safe(task_updates_list),
+                }
+                for attempt in range(2):
+                    try:
+                        response = requests.put(
+                            f"{self.base_url}/dag_runs_bulk?dag_run_id={dag_run_id}",
+                            json=payload,
+                            headers=self._common_headers(),
+                            verify=self.verify,
+                            timeout=(5, 30),
+                        )
+                    except ConnectTimeout:
+                        # The request did not reach the server. An ambiguous failure
+                        # could duplicate attributes if the request were replayed.
+                        if attempt == 1:
+                            raise
                         logger.debug(
                             "Retrying task updates for DAG run %s after connect timeout", dag_run_id
                         )
-                        continue
-                    logger.exception("Failed to update tasks for DAG run %s", dag_run_id)
-                    if raise_on_error:
-                        raise
-                else:
-                    logger.debug("Updated tasks for DAG run %s", dag_run_id)
-                break
+                    else:
+                        response.raise_for_status()
+                        logger.debug("Updated tasks for DAG run %s", dag_run_id)
+                        break
+            except Exception:
+                logger.exception("Failed to update tasks for DAG run %s", dag_run_id)
+                if raise_on_error:
+                    raise
 
     def stop(self):
         """Stop the logger and process remaining events."""
@@ -319,14 +330,17 @@ class BasicSynchronousHamiltonClient(HamiltonClient):
         self.data_queue.put(None)
         self.worker_thread.join()
 
-        # Process events left in the queue after the worker stopped.
+        # Group the remaining events so shutdown makes one bulk request per run.
+        batch = []
         while True:
             try:
                 item = self.data_queue.get_nowait()
             except queue.Empty:
                 break
             if item is not None:
-                self.flush([item], raise_on_error=False)
+                batch.append(item)
+        if batch:
+            self.flush(batch, raise_on_error=False)
 
     def _common_headers(self) -> dict[str, Any]:
         """Yields the common headers for all requests.
