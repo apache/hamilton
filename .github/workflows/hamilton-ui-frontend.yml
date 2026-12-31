@@ -27,4 +27,5 @@ jobs:
     - run: npm ci --ignore-scripts
     - run: npm run lint-fix
     - run: npm run format
+    - run: npm test
     - run: npm run build
