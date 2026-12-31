@@ -84,16 +84,21 @@ def _get_inherited_args(type_: type, base: type) -> tuple:
     known_args = dict(zip(parameters, args, strict=False))
     for parent in origin.__dict__.get("__orig_bases__", origin.__bases__):
         parent_origin = typing.get_origin(parent) or parent
-        if parent_origin in (typing.Generic, typing.Protocol) or base not in parent_origin.__mro__:
+        # `typing.TypedDict` and `typing.NamedTuple` are functions
+        if not inspect.isclass(parent_origin) or base not in parent_origin.__mro__:
             continue
-        if known_args and typing.get_args(parent):
-            parent = parent[tuple(known_args.get(p, p) for p in parent.__parameters__)]
+        if parent_origin in (typing.Generic, typing.Protocol):
+            continue
+        parent_parameters = getattr(parent, "__parameters__", ())
+        if known_args and typing.get_args(parent) and parent_parameters:
+            parent = parent[tuple(known_args.get(p, p) for p in parent_parameters)]
         if inherited_args := _get_inherited_args(parent, base):
             return inherited_args
     return ()
 
 
 def _has_type_variables(type_: Any) -> bool:
+    """Whether a type is a type variable, or has type variables among its arguments."""
     return isinstance(type_, typing.TypeVar | typing.ParamSpec) or bool(
         getattr(type_, "__parameters__", ())
     )

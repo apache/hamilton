@@ -71,6 +71,22 @@ class IntListBox(ListBox[int]):
     pass
 
 
+class GenericTypedDict(typing.TypedDict, typing.Generic[custom_type]):
+    key: custom_type
+
+
+class GenericNamedTuple(typing.NamedTuple, typing.Generic[custom_type]):
+    key: custom_type
+
+
+class LabeledDict(dict[str, float], typing.Generic[custom_type]):
+    pass
+
+
+class LabeledIntBox(GenericBox[int], typing.Generic[custom_type]):
+    pass
+
+
 @pytest.mark.parametrize(
     ("param_type", "requested_type", "expected"),
     [
@@ -130,6 +146,14 @@ class IntListBox(ListBox[int]):
         (GenericBox[list[int]], ListBox[int], True),
         (GenericBox[list[str]], ListBox[int], False),
         (GenericBox[list[int]], ListBox, True),
+        # the type argument of these classes isn't one of their base
+        (dict, GenericTypedDict[int], True),
+        (tuple, GenericNamedTuple[int], True),
+        (dict, LabeledDict[int], True),
+        (dict[str, float], LabeledDict[int], True),
+        (dict[str, int], LabeledDict[int], False),
+        (GenericBox[int], LabeledIntBox[str], True),
+        (GenericBox[str], LabeledIntBox[str], False),
         (object, ListBox[int], True),
         (htypes.Collect, int, False),
         (int, htypes.Parallelizable, False),
