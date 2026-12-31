@@ -64,7 +64,9 @@ class MLFlowModelSaver(DataSaver):
         else:
             # infer the flavor from the base module of the data class
             # for example, extract `sklearn` from `sklearn.linear_model._base`
-            flavor, _, _ = type(data).__module__.partition(".")
+            # instances of built-in types have no `__module__`, so use the one of their type
+            module = getattr(data, "__module__", type(data).__module__)
+            flavor, _, _ = module.partition(".")
 
         # pass flavor as module, this suports standard flavors `like mlflow.sklearn`
         # but also supports custom flavors like `my_flavor` that implements save(), log(), load()

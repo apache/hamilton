@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -203,6 +204,15 @@ def test_mlflow_module_that_is_not_a_flavor(fitted_sklearn_model: BaseEstimator,
     loader = MLFlowModelLoader(model_uri=metadata["model_uri"], flavor="tracking")
     with pytest.raises(ImportError, match="Flavor tracking is unsupported"):
         loader.load_data(LinearRegression)
+
+
+def test_mlflow_infer_flavor_of_wrapped_model(fitted_sklearn_model: BaseEstimator, tmp_path: Path):
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/mlflow.db")
+    saver = MLFlowModelSaver(mlflow_kwargs={"serialization_format": "cloudpickle"})
+    with mlflow.start_run():
+        metadata = saver.save_data(weakref.proxy(fitted_sklearn_model))
+
+    assert "sklearn" in metadata["flavors"]
 
 
 def test_mlflow_infer_flavor_of_builtin_type():
