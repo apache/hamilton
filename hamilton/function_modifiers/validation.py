@@ -112,11 +112,7 @@ class BaseDataValidationDecorator(base.NodeTransformer):
                         DATA_VALIDATOR_ORIGINAL_OUTPUT_TAG: node_.name,
                     },
                 },
-                bound_arguments=(
-                    type(validator),
-                    *vars(validator),
-                    *vars(validator).values(),
-                ),
+                bound_arguments=(type(validator), validator),
             )
             validator_name_map[validator_node_name] = validator
             validator_nodes.append(validator_node)

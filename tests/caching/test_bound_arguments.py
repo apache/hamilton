@@ -17,15 +17,25 @@
 
 """Arguments that a decorator or materializer fixed for a node are part of its cache key."""
 
+import collections
+import copy
+import functools
 import importlib.util
+import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 from hamilton import ad_hoc_utils, driver
-from hamilton.data_quality.base import DataValidationError
+from hamilton.caching.bound_arguments import BoundArgumentsVersioner
+from hamilton.data_quality.base import DataValidationError, DataValidator, ValidationResult
+from hamilton.execution import executors
 from hamilton.function_modifiers import (
     check_output,
     check_output_custom,
@@ -42,7 +52,9 @@ from hamilton.function_modifiers import (
     value,
 )
 from hamilton.function_modifiers.adapters import LoadFromDecorator, SaveToDecorator
+from hamilton.htypes import Collect, Parallelizable
 from hamilton.io.materialization import from_, to
+from hamilton.lifecycle import ResultBuilder
 
 from .test_integration import check_execution
 
@@ -420,3 +432,207 @@ def test_edited_check_do_validate(import_adapters, tmp_path):
     assert execute(10) == 7
     with pytest.raises(DataValidationError):
         execute(5)
+
+
+def _first(rates):
+    return next(iter(rates.values()))
+
+
+@pytest.mark.parametrize(
+    "bind",
+    [
+        lambda rates: value(rates),
+        lambda rates: value({"nested": rates}),
+        lambda rates: group(**{name: value(rate) for name, rate in rates.items()}),
+    ],
+    ids=["value", "nested", "group"],
+)
+def test_reordered_mapping_do_recompute(bind, tmp_path):
+    def execute(rates):
+        @parameterize(price={"rates": bind(rates)})
+        def fn(rates: dict[str, Any]) -> int:
+            return 100 * _first(rates.get("nested", rates))
+
+        return _execute_cached(fn, "price", tmp_path)[0]
+
+    assert execute({"a": 2, "b": 5}) == 200
+    assert execute({"b": 5, "a": 2}) == 500
+
+
+class _ScaledResult(ResultBuilder):
+    def __init__(self, rate):
+        self.rate = rate
+
+    def build_result(self, **outputs):
+        return {name: self.rate * output for name, output in outputs.items()}
+
+    def output_type(self):
+        return dict
+
+
+def test_changed_result_builder_do_save(tmp_path):
+    def price() -> int:
+        return 100
+
+    saved = tmp_path / "saved.json"
+    for rate in (2, 5):
+        dr = (
+            driver.Builder()
+            .with_modules(
+                ad_hoc_utils.create_temporary_module(price, module_name=f"builder_{rate}")
+            )
+            .with_materializers(
+                to.json(
+                    id="saved",
+                    dependencies=["price"],
+                    path=str(saved),
+                    combine=_ScaledResult(rate),
+                )
+            )
+            .with_cache(path=tmp_path / "cache")
+            .build()
+        )
+        dr.execute(["saved"])
+        assert json.loads(saved.read_text()) == {"price": 100 * rate}
+
+
+class _AtMostWithSlots(DataValidator):
+    __slots__ = ("limit",)
+
+    def __init__(self, limit):
+        super().__init__(importance="fail")
+        self.limit = limit
+
+    def applies_to(self, datatype):
+        return datatype is int
+
+    def description(self):
+        return "at most"
+
+    @classmethod
+    def name(cls):
+        return "at_most"
+
+    def validate(self, dataset):
+        return ValidationResult(passes=dataset <= self.limit, message="")
+
+
+def test_changed_slot_of_check_do_validate(tmp_path):
+    def execute(limit):
+        @check_output_custom(_AtMostWithSlots(limit))
+        def size() -> int:
+            return 7
+
+        return _execute_cached(size, "size", tmp_path)[0]
+
+    assert execute(10) == 7
+    with pytest.raises(DataValidationError):
+        execute(5)
+
+
+def _two(base):
+    return base * 2
+
+
+def _five(base):
+    return base * 5
+
+
+class _Scale:
+    def two(self, base):
+        return base * 2
+
+    def five(self, base):
+        return base * 5
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ([_two], [_five]),
+        (functools.partial(_two), functools.partial(_five)),
+        (functools.partial(_scale, rate=2), functools.partial(_scale, rate=5)),
+        (_Scale().two, _Scale().five),
+        (re.compile("a"), re.compile("b")),
+        (re.compile("a"), re.compile("a", re.IGNORECASE)),
+        (Path("a"), Path("b")),
+        (collections.OrderedDict(a=1, b=2), collections.OrderedDict(b=2, a=1)),
+        ([1, 2], (1, 2)),
+        ([1, [2]], [[1], 2]),
+        (["a", "b"], ["a,str:'b'"]),
+    ],
+)
+def test_different_arguments_have_different_versions(first, second):
+    version = BoundArgumentsVersioner().version_argument
+
+    assert version(first) != version(second)
+    assert version(first) == version(copy.deepcopy(first))
+
+
+def test_argument_that_contains_itself_has_a_version():
+    argument = [1]
+    argument.append(argument)
+
+    assert BoundArgumentsVersioner().version_argument(argument)
+
+
+def test_version_is_the_same_in_every_process():
+    script = """
+import pathlib
+from hamilton.caching.bound_arguments import BoundArgumentsVersioner
+
+class Slots:
+    __slots__ = ("names", "paths")
+
+argument = Slots()
+argument.names = {str(i) for i in range(30)}
+argument.paths = {pathlib.Path(str(i)) for i in range(30)}
+print(BoundArgumentsVersioner().version_argument(argument))
+"""
+    versions = {
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in range(1, 4)
+    }
+
+    assert len(versions) == 1
+
+
+def test_arguments_are_versioned_once_per_run(monkeypatch, tmp_path):
+    versioned = []
+    version_argument = BoundArgumentsVersioner.version_argument
+    monkeypatch.setattr(
+        BoundArgumentsVersioner,
+        "version_argument",
+        lambda self, argument: versioned.append(argument) or version_argument(self, argument),
+    )
+
+    def item() -> Parallelizable[int]:
+        yield from range(10)
+
+    @inject(rate=value(2))
+    def scaled(item: int, rate: int) -> int:
+        return item * rate
+
+    def total(scaled: Collect[int]) -> int:
+        return sum(scaled)
+
+    dr = (
+        driver.Builder()
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_modules(
+            ad_hoc_utils.create_temporary_module(item, scaled, total, module_name="parallel")
+        )
+        .with_remote_executor(executors.SynchronousLocalTaskExecutor())
+        .with_cache(path=tmp_path)
+        .build()
+    )
+
+    for run in (1, 2):
+        assert dr.execute(["total"]) == {"total": 90}
+        assert versioned.count(2) == run

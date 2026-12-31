@@ -273,6 +273,7 @@ class MaterializerFactory:
                 originating_functions=(
                     None if self.result_builder is None else [self.result_builder.build_result]
                 ),
+                bound_arguments=(type(self.result_builder), self.result_builder),
             )
             out.append(join_node)
             save_dep = join_node
