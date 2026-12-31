@@ -22,7 +22,7 @@ from typing import Any
 import diskcache
 
 from hamilton import driver, graph_types, lifecycle, node
-from hamilton.lifecycle.default import hash_node_version
+from hamilton.lifecycle.default import get_node_version, hash_node_version
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +119,7 @@ class DiskCacheAdapter(
         )  # type: ignore
         self.used_nodes_hash: dict[str, str] = dict()
         self.nodes_version: dict[str, str | None] = dict()
+        self._bound_versions: dict[str, tuple[Any, str]] = dict()
 
         warnings.warn(
             "The `DiskCacheAdapter` is deprecated and will be removed in Hamilton 2.0. "
@@ -133,6 +134,7 @@ class DiskCacheAdapter(
         """Set cache_vars to all nodes if not specified, and store the version of cached nodes"""
         if self.cache_vars == []:
             self.cache_vars = [n.name for n in graph.nodes]
+        self._bound_versions = {}
         cache_vars = set(self.cache_vars)
         self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in cache_vars}
 
@@ -148,7 +150,7 @@ class DiskCacheAdapter(
         node_hash = self.nodes_version.get(node_name) or graph_types.hash_function_source(
             node_callable
         )
-        node_hash = hash_node_version(node_hash, node_callable)
+        node_hash = get_node_version(self._bound_versions, node_name, node_hash, node_callable)
         self.used_nodes_hash[node_name] = node_hash
         cache_key = (node_name, node_hash, *node_kwargs.values())
 

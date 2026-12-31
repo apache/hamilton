@@ -17,6 +17,7 @@
 
 """A selection of default lifeycle hooks/methods that come with Hamilton. These carry no additional requirements"""
 
+import dataclasses
 import hashlib
 import logging
 import pdb
@@ -24,6 +25,7 @@ import pickle
 import pprint
 import random
 import shelve
+import threading
 import time
 import warnings
 from collections.abc import Callable
@@ -341,7 +343,9 @@ def _get_bound_arguments(fn: Any) -> list[tuple[str, Any]]:
     arguments of nested partials or as keyword-only defaults (used for `group()`).
     Callables are left out, because they are the wrapped functions."""
     bound_arguments = []
+    bound_names = set()
     while isinstance(fn, partial):
+        bound_names.update(fn.keywords)
         for name, value in (*enumerate(fn.args), *fn.keywords.items()):
             if callable(value):
                 bound_arguments.extend(_get_bound_arguments(value))
@@ -349,8 +353,25 @@ def _get_bound_arguments(fn: Any) -> list[tuple[str, Any]]:
                 bound_arguments.append((str(name), value))
         fn = fn.func
     keyword_defaults = getattr(fn, "__kwdefaults__", None) or {}
-    bound_arguments.extend((k, v) for k, v in keyword_defaults.items() if not callable(v))
+    bound_arguments.extend(
+        (name, value)
+        for name, value in keyword_defaults.items()
+        if name not in bound_names and not callable(value)
+    )
     return bound_arguments
+
+
+def _sort_sets(value: Any) -> Any:
+    """Replaces sets by sorted lists, because their order can differ between processes."""
+    if isinstance(value, set | frozenset):
+        return type(value).__name__, sorted(value, key=repr)
+    if isinstance(value, list | tuple):
+        return type(value).__name__, [_sort_sets(item) for item in value]
+    if isinstance(value, dict):
+        return type(value).__name__, [(key, _sort_sets(item)) for key, item in value.items()]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return type(value).__name__, _sort_sets(vars(value))
+    return value
 
 
 def hash_node_version(source_hash: str, node_callable: Any) -> str:
@@ -368,10 +389,34 @@ def hash_node_version(source_hash: str, node_callable: Any) -> str:
     for name, value in bound_arguments:
         digest.update(name.encode())
         try:
-            digest.update(pickle.dumps(value))
+            digest.update(pickle.dumps(_sort_sets(value)))
         except Exception:  # pickling can raise anything; changes to this value go unnoticed
             digest.update(type(value).__qualname__.encode())
     return digest.hexdigest()
+
+
+# Module level, because an adapter with a lock can't be pickled
+_node_version_lock = threading.Lock()
+
+
+def get_node_version(
+    known_versions: dict[str, tuple[Any, str]], node_name: str, source_hash: str, node_callable: Any
+) -> str:
+    """Returns `hash_node_version`, computed once per execution. A node can run many times, e.g. in
+    a `Parallelizable` block, and the bound values can be large.
+
+    :param known_versions: Callable and version of the nodes that ran before. New ones are added.
+    :param node_name: Name of the node.
+    :param source_hash: Hash of the source code of the node.
+    :param node_callable: Callable of the node.
+    :return: The version of the node.
+    """
+    with _node_version_lock:
+        known_callable, version = known_versions.get(node_name, (None, ""))
+        if known_callable is not node_callable:
+            version = hash_node_version(source_hash, node_callable)
+            known_versions[node_name] = (node_callable, version)
+        return version
 
 
 class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
@@ -405,6 +450,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         )
         self.used_nodes_hash: dict[str, str] = dict()
         self.nodes_version: dict[str, str | None] = dict()
+        self._bound_versions: dict[str, tuple[Any, str]] = dict()
         self.cache.close()
 
         warnings.warn(
@@ -423,6 +469,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         self.cache = shelve.open(self.cache_path)
         if len(self.cache_vars) == 0:
             self.cache_vars = [n.name for n in graph.nodes]
+        self._bound_versions = {}
         cache_vars = set(self.cache_vars)
         self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in cache_vars}
 
@@ -448,7 +495,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
             while isinstance(source_of_node_callable, partial):  # handle partials
                 source_of_node_callable = source_of_node_callable.func
             node_hash = graph_types.hash_function_source(source_of_node_callable)
-        node_hash = hash_node_version(node_hash, node_callable)
+        node_hash = get_node_version(self._bound_versions, node_name, node_hash, node_callable)
         cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
 
         from_cache = self.cache.get(cache_key, None)

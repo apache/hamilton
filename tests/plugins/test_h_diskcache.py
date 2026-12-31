@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import functools
 import inspect
 import pathlib
 from unittest import mock
@@ -23,6 +24,7 @@ import numpy as np
 import pytest
 
 from hamilton import ad_hoc_utils, driver, graph_types, node
+from hamilton.lifecycle import default
 from hamilton.plugins import h_diskcache
 
 
@@ -333,7 +335,7 @@ def total(doubled: Collect[int]) -> int:
     return sum(doubled)
 """
     )
-    for _ in range(2):
+    for _ in range(3):
         adapter = h_diskcache.DiskCacheAdapter(cache_path=str(tmp_path))
         dr = (
             driver.Builder()
@@ -342,6 +344,8 @@ def total(doubled: Collect[int]) -> int:
             .with_adapters(adapter)
             .build()
         )
+        # the executor only wraps the callable during the execution
+        assert h_diskcache.evict_all_except_driver(dr)["eviction_counter"] == 0
         assert dr.execute(["total"], inputs={"x": 3}) == {"total": 6}
 
 
@@ -371,3 +375,22 @@ def test_changed_bound_value_is_not_read_from_cache(tmp_path: pathlib.Path, bind
         return dr.execute(["a"], inputs={"x": 1})["a"]
 
     assert [execute(1), execute(2), execute(2)] == [2, 3, 3]
+
+
+def test_bound_values_are_hashed_once_per_execution(
+    hook: h_diskcache.DiskCacheAdapter, node_a: node.Node
+):
+    """Bound values can be large, so they aren't hashed again for every item of a parallel block"""
+    node_callable = functools.partial(node_a.callable)
+    hook.cache_vars = [node_a.name]
+    with mock.patch.object(default, "hash_node_version", return_value="version") as hash_version:
+        for execution in (1, 2):
+            hook.run_before_graph_execution(graph=graph_types.HamiltonGraph([]))
+            hook.nodes_version = {node_a.name: "source_hash"}
+            for item in range(3):
+                hook.run_to_execute_node(
+                    node_name=node_a.name,
+                    node_kwargs=dict(external_input=item),
+                    node_callable=node_callable,
+                )
+            assert hash_version.call_count == execution

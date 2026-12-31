@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 
 from hamilton import ad_hoc_utils, driver, graph_types, node
+from hamilton.lifecycle import default
 from hamilton.lifecycle.default import CacheAdapter, hash_node_version
 
 
@@ -322,3 +323,34 @@ def test_hash_node_version_with_bound_values():
     assert versions[0] == versions[1] != versions[2]
     # values that cannot be pickled don't raise
     assert hash_node_version("hash", functools.partial(fn, y=threading.Lock())) != "hash"
+
+
+def test_bound_values_are_hashed_once_per_execution(hook: CacheAdapter, node_a: node.Node):
+    """Bound values can be large, so they aren't hashed again for every item of a parallel block"""
+    node_callable = functools.partial(node_a.callable)
+    hook.cache_vars = [node_a.name]
+    with mock.patch.object(default, "hash_node_version", return_value="version") as hash_version:
+        for execution in (1, 2):
+            hook.run_before_graph_execution(graph=graph_types.HamiltonGraph([]))
+            hook.nodes_version = {node_a.name: "source_hash"}
+            for item in range(3):
+                hook.run_to_execute_node(
+                    node_name=node_a.name,
+                    node_kwargs=dict(external_input=item),
+                    node_callable=node_callable,
+                )
+            assert hash_version.call_count == execution
+
+
+def test_hash_node_version_does_not_depend_on_set_order():
+    def wrapper(*, groups=None):
+        return groups
+
+    # both sets are equal, but colliding hashes keep their insertion order
+    first, second = {0, 8}, {8, 0}
+    assert list(first) != list(second)
+    versions = {
+        hash_node_version("hash", functools.partial(wrapper, groups=[{"key": columns}]))
+        for columns in (first, second)
+    }
+    assert len(versions) == 1
