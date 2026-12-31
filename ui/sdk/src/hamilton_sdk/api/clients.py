@@ -41,6 +41,7 @@ from urllib.parse import urlencode
 import aiohttp
 import requests
 from requests import HTTPError
+from requests.exceptions import ConnectTimeout
 
 from hamilton_sdk.api.projecttypes import GitInfo
 from hamilton_sdk.tracking.utils import make_json_safe
@@ -253,71 +254,93 @@ class BasicSynchronousHamiltonClient(HamiltonClient):
     def worker(self):
         """Worker thread to process the queue."""
         batch = []
-        last_flush_time = time.time()
+        last_flush_time = time.monotonic()
 
         while self.running:
             try:
                 # Wait up to flush_interval for new data
                 item = self.data_queue.get(timeout=self.flush_interval)
-                if item is None:
-                    self.flush(batch)
-                    return
-                batch.append(item)
-
-                # Check if batch is full or flush interval has passed
-                if (
-                    len(batch) >= self.max_batch_size
-                    or (time.time() - last_flush_time) >= self.flush_interval
-                ):
-                    self.flush(batch)
-                    batch = []
-                    last_flush_time = time.time()
             except queue.Empty:
-                # Flush on timeout if there's any data
-                if batch:
-                    self.flush(batch)
-                    batch = []
-                    last_flush_time = time.time()
+                should_flush = bool(batch)
+            else:
+                if item is None:
+                    break
+                batch.append(item)
+                should_flush = (
+                    len(batch) >= self.max_batch_size
+                    or time.monotonic() - last_flush_time >= self.flush_interval
+                )
 
-    def flush(self, batch):
-        """Flush the batch (send it to the backend or process it)."""
-        logger.debug(f"Flushing batch: {len(batch)}")  # Replace with actual processing logic
-        # group by dag_run_id -- just incase someone does something weird?
-        dag_run_ids = set([item["dag_run_id"] for item in batch])
-        for dag_run_id in dag_run_ids:
-            attributes_list, task_updates_list = create_batch(batch, dag_run_id)
-            response = requests.put(
-                f"{self.base_url}/dag_runs_bulk?dag_run_id={dag_run_id}",
-                json={
+            if should_flush:
+                self.flush(batch, raise_on_error=False)
+                batch = []
+                last_flush_time = time.monotonic()
+
+        if batch:
+            self.flush(batch, raise_on_error=False)
+
+    def flush(self, batch, *, raise_on_error=True):
+        """Send queued updates, isolating individual run failures in the worker."""
+        logger.debug("Flushing batch: %d", len(batch))
+        updates_by_run = defaultdict(list)
+        for item in batch:
+            try:
+                updates_by_run[item["dag_run_id"]].append(item)
+            except (KeyError, TypeError):
+                if raise_on_error:
+                    raise
+                logger.exception("Failed to group a task update by DAG run")
+
+        for dag_run_id, updates in updates_by_run.items():
+            try:
+                attributes_list, task_updates_list = create_batch(updates, dag_run_id)
+                payload = {
                     "attributes": make_json_safe(attributes_list),
                     "task_updates": make_json_safe(task_updates_list),
-                },
-                headers=self._common_headers(),
-                verify=self.verify,
-            )
-            try:
-                response.raise_for_status()
-                logger.debug(f"Updated tasks for DAG run {dag_run_id}")
-            except HTTPError:
-                logger.exception(f"Failed to update tasks for DAG run {dag_run_id}")
-                raise
+                }
+                for attempt in range(2):
+                    try:
+                        response = requests.put(
+                            f"{self.base_url}/dag_runs_bulk?dag_run_id={dag_run_id}",
+                            json=payload,
+                            headers=self._common_headers(),
+                            verify=self.verify,
+                            timeout=(5, 30),
+                        )
+                    except ConnectTimeout:
+                        # The request did not reach the server. An ambiguous failure
+                        # could duplicate attributes if the request were replayed.
+                        if attempt == 1:
+                            raise
+                        logger.debug(
+                            "Retrying task updates for DAG run %s after connect timeout", dag_run_id
+                        )
+                    else:
+                        response.raise_for_status()
+                        logger.debug("Updated tasks for DAG run %s", dag_run_id)
+                        break
+            except Exception:
+                logger.exception("Failed to update tasks for DAG run %s", dag_run_id)
+                if raise_on_error:
+                    raise
 
     def stop(self):
         """Stop the logger and process remaining events."""
-        # Signal the worker thread to stop processing new events
         self.running = False
-
-        # Wait for the worker thread to process all remaining events
+        self.data_queue.put(None)
         self.worker_thread.join()
 
-        # Process any events that might have been added to the queue
-        # after the worker thread stopped
-        while not self.data_queue.empty():
+        # Group the remaining events so shutdown makes one bulk request per run.
+        batch = []
+        while True:
             try:
                 item = self.data_queue.get_nowait()
-                self.flush([item])
             except queue.Empty:
                 break
+            if item is not None:
+                batch.append(item)
+        if batch:
+            self.flush(batch, raise_on_error=False)
 
     def _common_headers(self) -> dict[str, Any]:
         """Yields the common headers for all requests.
