@@ -129,27 +129,24 @@ def diff_schemas(
     ):
         return {}
 
-    current_schema = pyarrow_schema_to_json(current_schema)
-    reference_schema = pyarrow_schema_to_json(reference_schema)
+    # a field can have the same name as SCHEMA_METADATA_FIELD, so compare the schema metadata separately
+    current_fields = pyarrow_schema_to_json(current_schema.remove_metadata())
+    reference_fields = pyarrow_schema_to_json(reference_schema.remove_metadata())
 
-    schema_diff = _diff_mappings(current=current_schema, reference=reference_schema)
+    schema_diff = _diff_mappings(current=current_fields, reference=reference_fields)
 
     # compare fields shared by both schemas
     for field_name, diff_result in schema_diff.items():
         if diff_result.diff == Diff.UNEQUAL:
-            current_field = current_schema.get(field_name, {})
-            reference_field = reference_schema.get(field_name, {})
+            current_field = current_fields[field_name]
+            reference_field = reference_fields[field_name]
 
             field_diff = DiffResult(
                 diff=Diff.UNEQUAL,
                 value=_diff_mappings(current=current_field, reference=reference_field),
             )
 
-            if (
-                check_field_metadata
-                and field_name != SCHEMA_METADATA_FIELD
-                and field_diff.value["metadata"].diff != Diff.EQUAL
-            ):
+            if check_field_metadata and (field_diff.value["metadata"].diff != Diff.EQUAL):
                 current_field_metadata = current_field.get("metadata", {})
                 reference_field_metadata = reference_field.get("metadata", {})
 
@@ -165,13 +162,20 @@ def diff_schemas(
 
     # compare schema metadata
     if check_schema_metadata:
-        current_schema_metadata = current_schema.get(SCHEMA_METADATA_FIELD, {})
-        reference_schema_metadata = reference_schema.get(SCHEMA_METADATA_FIELD, {})
+        current_schema_metadata = _decode_metadata(current_schema.metadata)
+        reference_schema_metadata = _decode_metadata(reference_schema.metadata)
 
-        schema_diff[SCHEMA_METADATA_FIELD] = DiffResult(
-            Diff.UNEQUAL,
-            _diff_mappings(current=current_schema_metadata, reference=reference_schema_metadata),
-        )
+        # don't let equal schema metadata hide the diff of a field with the same name
+        if (
+            current_schema_metadata != reference_schema_metadata
+            or SCHEMA_METADATA_FIELD not in schema_diff
+        ):
+            schema_diff[SCHEMA_METADATA_FIELD] = DiffResult(
+                Diff.UNEQUAL,
+                _diff_mappings(
+                    current=current_schema_metadata, reference=reference_schema_metadata
+                ),
+            )
 
     return schema_diff
 
@@ -199,13 +203,6 @@ def human_readable_diff(diff: dict) -> dict:
     readable_diff = {}
 
     for field_name, diff_result in diff.items():
-        # special case for the schema metadata field; its value is only a diff when UNEQUAL
-        if field_name == SCHEMA_METADATA_FIELD and diff_result.diff == Diff.UNEQUAL:
-            schema_metadata_diff = human_readable_diff(diff_result.value)
-            if schema_metadata_diff != {}:
-                readable_diff[SCHEMA_METADATA_FIELD] = schema_metadata_diff
-            continue
-
         if diff_result.diff == Diff.EQUAL:
             continue
 
@@ -217,12 +214,18 @@ def human_readable_diff(diff: dict) -> dict:
 
         elif diff_result.diff == Diff.UNEQUAL:
             # a nested diff maps names to DiffResult; otherwise the value is {"cur": ..., "ref": ...}
-            if any(isinstance(value, DiffResult) for value in diff_result.value.values()):
-                readable_diff[field_name] = human_readable_diff(diff_result.value)
+            if all(isinstance(value, DiffResult) for value in diff_result.value.values()):
+                nested_diff = human_readable_diff(diff_result.value)
+                if nested_diff != {}:
+                    readable_diff[field_name] = nested_diff
             else:
                 readable_diff[field_name] = diff_result.value
 
     return dict(sorted(readable_diff.items()))
+
+
+def _decode_metadata(metadata: dict[bytes, bytes] | None) -> dict[str, str]:
+    return {k.decode(): v.decode() for k, v in (metadata or {}).items()}
 
 
 def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
@@ -234,21 +237,15 @@ def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
     schema_dict = dict()
 
     if schema.metadata:
-        schema_dict[SCHEMA_METADATA_FIELD] = {
-            k.decode(): v.decode() for k, v in schema.metadata.items()
-        }
+        schema_dict[SCHEMA_METADATA_FIELD] = _decode_metadata(schema.metadata)
 
     for name in schema.names:
         field = schema.field(name)
-        field_metadata = {}
-        if field.metadata:
-            field_metadata = {k.decode(): v.decode() for k, v in field.metadata.items()}
-
         schema_dict[str(name)] = dict(
             name=field.name,
             type=field.type.__str__(),  # __str__() and __repr__() of pyarrow.Field are different
             nullable=field.nullable,
-            metadata=field_metadata,
+            metadata=_decode_metadata(field.metadata),
         )
 
     return schema_dict

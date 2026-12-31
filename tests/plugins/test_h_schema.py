@@ -266,6 +266,48 @@ def test_schema_edited_field_metadata_with_key_named_cur():
     assert human_readable_diff == {"foo": {"metadata": {"cur": {"cur": "a", "ref": "b"}}}}
 
 
+@pytest.mark.parametrize("check_schema_metadata", [True, False])
+def test_schema_edited_metadata_of_field_named_like_schema_metadata(check_schema_metadata: bool):
+    name = h_schema.SCHEMA_METADATA_FIELD
+    current = pyarrow.schema(
+        [pyarrow.field(name, pyarrow.string(), metadata={"key": "new", "stable": "same"})]
+    )
+    reference = pyarrow.schema(
+        [pyarrow.field(name, pyarrow.string(), metadata={"key": "old", "stable": "same"})]
+    )
+
+    schema_diff = h_schema.diff_schemas(
+        current,
+        reference,
+        check_schema_metadata=check_schema_metadata,
+        check_field_metadata=True,
+    )
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {name: {"metadata": {"key": {"cur": "new", "ref": "old"}}}}
+
+
+def test_schema_edited_field_metadata_with_key_named_like_schema_metadata():
+    key = h_schema.SCHEMA_METADATA_FIELD
+    current = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={key: "new"})])
+    reference = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={key: "old"})])
+
+    schema_diff = h_schema.diff_schemas(current, reference, check_field_metadata=True)
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"foo": {"metadata": {key: {"cur": "new", "ref": "old"}}}}
+
+
+def test_schema_metadata_is_ignored_when_only_checking_field_metadata(
+    schema1: pyarrow.Schema, metadata1: dict
+):
+    schema_diff = h_schema.diff_schemas(
+        schema1.with_metadata(metadata1), schema1, check_field_metadata=True
+    )
+
+    assert h_schema.human_readable_diff(schema_diff) == {}
+
+
 def test_pyarrow_schema_equals_json_schema(schema1: pyarrow.Schema, metadata1: dict):
     schema1_with_metadata1 = schema1.with_metadata(metadata1)
     expected_json = {
