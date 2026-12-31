@@ -40,6 +40,7 @@ import datetime
 import functools
 import logging
 import re
+import sqlite3
 import sys
 from collections.abc import Mapping, Sequence, Set
 from enum import Enum
@@ -253,6 +254,19 @@ def hash_sequence(obj, *args, depth: int = 0, **kwargs) -> str:
         return UNHASHABLE
     buffer = b"".join(elem.encode() for elem in hashed_elems)
     return _hash_bytes(buffer)
+
+
+@hash_value.register(sqlite3.Row)
+def hash_sqlite_row(obj, *args, depth: int = 0, **kwargs) -> str:
+    """Hash the column names and the values of a row.
+
+    A row is also a sequence, but its values alone don't say which columns they come from.
+    """
+    # use the same depth because the values are directly in the row
+    hashed_values = hash_sequence(obj, depth=depth)
+    if hashed_values == UNHASHABLE:
+        return UNHASHABLE
+    return _hash_bytes(f"sqlite3.Row:{obj.keys()}:{hashed_values}".encode())
 
 
 def hash_unordered_mapping(obj, *args, depth: int = 0, **kwargs) -> str:
