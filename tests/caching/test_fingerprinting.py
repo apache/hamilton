@@ -401,6 +401,16 @@ def test_hash_sqlite_rows_with_different_columns_differ():
     connection.close()
 
 
+def test_hash_sqlite_row_with_unhashable_value():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.text_factory = lambda _: object()
+    row = connection.execute("select 'x' as converted").fetchone()
+    connection.close()
+
+    assert fingerprinting.hash_value(row) == fingerprinting.UNHASHABLE
+
+
 def test_hash_set():
     obj = {0, True, "key", "value", 17.0, None}
     expected_hash = "mswHhNBBYN5mv6i-LcEeVw=="
