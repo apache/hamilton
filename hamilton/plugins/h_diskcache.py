@@ -22,12 +22,18 @@ from typing import Any
 import diskcache
 
 from hamilton import driver, graph_types, lifecycle, node
+from hamilton.lifecycle.default import get_node_version, hash_node_version
 
 logger = logging.getLogger(__name__)
 
 
 def _bytes_to_mb(kb: int) -> float:
     return kb / (1024**2)
+
+
+def _create_tag(node_name: str, node_hash: str) -> str:
+    """Differs from the former tag `name.hash`, whose results have a key without the node name."""
+    return f"{node_name}:{node_hash}"
 
 
 def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache) -> int:
@@ -51,14 +57,22 @@ def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache
         hashes_to_evict = list(dict.fromkeys(history))
         if node_name in nodes_to_keep.keys():
             node_to_keep = nodes_to_keep[node_name]
-            hash_to_keep = graph_types.hash_function_source(node_to_keep.callable)
+            # decorators can replace the callable, so hash the same function as `HamiltonNode.version`
+            source_function = (node_to_keep.originating_functions or (node_to_keep.callable,))[0]
+            hash_to_keep = hash_node_version(
+                graph_types.hash_function_source(source_function), node_to_keep.callable
+            )
             # the current version may have no cached results yet, e.g. right after an edit
             if hash_to_keep in hashes_to_evict:
                 hashes_to_evict.remove(hash_to_keep)
                 new_nodes_history[node_name] = [hash_to_keep]
+                # results stored before the key had the node name can't be read anymore
+                if cache.evict(tag=f"{node_name}.{hash_to_keep}"):
+                    eviction_counter += 1
 
         for hash_to_evict in hashes_to_evict:
             cache.evict(tag=f"{node_name}.{hash_to_evict}")
+            cache.evict(tag=_create_tag(node_name, hash_to_evict))
             eviction_counter += 1
 
     cache.set(key=DiskCacheAdapter.nodes_history_key, value=new_nodes_history)
@@ -113,6 +127,8 @@ class DiskCacheAdapter(
             key=DiskCacheAdapter.nodes_history_key, default=dict()
         )  # type: ignore
         self.used_nodes_hash: dict[str, str] = dict()
+        self.nodes_version: dict[str, str | None] = dict()
+        self._bound_versions: dict[str, tuple[Any, str]] = dict()
 
         warnings.warn(
             "The `DiskCacheAdapter` is deprecated and will be removed in Hamilton 2.0. "
@@ -124,9 +140,12 @@ class DiskCacheAdapter(
         )
 
     def run_before_graph_execution(self, *, graph: graph_types.HamiltonGraph, **kwargs):
-        """Set cache_vars to all nodes if not specified"""
+        """Set cache_vars to all nodes if not specified, and store the version of cached nodes"""
         if self.cache_vars == []:
             self.cache_vars = [n.name for n in graph.nodes]
+        self._bound_versions = {}
+        cache_vars = set(self.cache_vars)
+        self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in cache_vars}
 
     def run_to_execute_node(
         self, *, node_name: str, node_callable: Any, node_kwargs: dict[str, Any], **kwargs
@@ -135,9 +154,14 @@ class DiskCacheAdapter(
         if node_name not in self.cache_vars:
             return node_callable(**node_kwargs)
 
-        node_hash = graph_types.hash_function_source(node_callable)
+        # The callable of a decorated node can be a wrapper that several nodes share. The version
+        # comes from the function the user wrote.
+        node_hash = self.nodes_version.get(node_name) or graph_types.hash_function_source(
+            node_callable
+        )
+        node_hash = get_node_version(self._bound_versions, node_name, node_hash, node_callable)
         self.used_nodes_hash[node_name] = node_hash
-        cache_key = (node_hash, *node_kwargs.values())
+        cache_key = (node_name, node_hash, *node_kwargs.items())
 
         from_cache = self.cache.get(key=cache_key, default=None)
         if from_cache is not None:
@@ -161,8 +185,8 @@ class DiskCacheAdapter(
             return
 
         node_hash = self.used_nodes_hash[node_name]
-        cache_key = (node_hash, *node_kwargs.values())
-        cache_tag = f"{node_name}.{node_hash}"
+        cache_key = (node_name, node_hash, *node_kwargs.items())
+        cache_tag = _create_tag(node_name, node_hash)
         # only adds if key doesn't exist
         self.cache.add(key=cache_key, value=result, tag=cache_tag)
 

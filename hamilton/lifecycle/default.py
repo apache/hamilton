@@ -17,17 +17,21 @@
 
 """A selection of default lifeycle hooks/methods that come with Hamilton. These carry no additional requirements"""
 
+import copyreg
 import hashlib
+import io
 import logging
 import pdb
 import pickle
 import pprint
 import random
 import shelve
+import threading
 import time
 import warnings
 from collections.abc import Callable
 from functools import partial
+from types import FunctionType
 from typing import Any, Union
 
 from hamilton import graph_types, htypes
@@ -336,6 +340,112 @@ class PDBDebugger(NodeExecutionHook, NodeExecutionMethod):
             pdb.set_trace()
 
 
+def _get_bound_arguments(fn: Any) -> list[tuple[str, Any]]:
+    """Returns the values that decorators such as `@parameterize` bind to a node's callable, as
+    arguments of nested partials or as keyword-only defaults (used for `group()`).
+    Callables are left out, because they are the wrapped functions."""
+    bound_arguments = []
+    bound_names = set()
+    while isinstance(fn, partial):
+        bound_names.update(fn.keywords)
+        for name, value in (*enumerate(fn.args), *fn.keywords.items()):
+            if callable(value):
+                bound_arguments.extend(_get_bound_arguments(value))
+            else:
+                bound_arguments.append((str(name), value))
+        fn = fn.func
+    keyword_defaults = getattr(fn, "__kwdefaults__", None) or {}
+    bound_arguments.extend(
+        (name, value)
+        for name, value in keyword_defaults.items()
+        if name not in bound_names and not callable(value)
+    )
+    return bound_arguments
+
+
+class _StablePickler(pickle.Pickler):
+    """Pickles the sets in an object as sorted lists, because their order differs between processes.
+    The result can't be unpickled."""
+
+    def reducer_override(self, obj: Any) -> Any:
+        if isinstance(obj, FunctionType):
+            return NotImplemented  # pickled by name
+        if isinstance(obj, type):
+            if obj.__module__ == "builtins":
+                return NotImplemented
+            return str, (f"{obj.__module__}.{obj.__qualname__}",)
+        reduce = copyreg.dispatch_table.get(type(obj))
+        reduced = reduce(obj) if reduce else obj.__reduce_ex__(pickle.DEFAULT_PROTOCOL)
+        if isinstance(reduced, str):  # the name of a global object
+            return NotImplemented
+        function, args, state, items, pairs = (*reduced, None, None, None)[:5]
+        parts = [function, args, state, list(items or ()), list(pairs or ())]
+        # the parts are the state of an empty list, so that an object can refer to itself
+        return list, (), _sort_sets(parts)
+
+
+def _stable_pickle(value: Any) -> bytes:
+    buffer = io.BytesIO()
+    _StablePickler(buffer).dump(_sort_sets(value))
+    return buffer.getvalue()
+
+
+def _sort_sets(value: Any) -> Any:
+    """Replaces the sets in builtin containers by sorted lists."""
+    if isinstance(value, set | frozenset):
+        return type(value).__name__, sorted(_stable_pickle(item) for item in value)
+    if type(value) in (list, tuple):
+        return type(value).__name__, [_sort_sets(item) for item in value]
+    if type(value) is dict:
+        return "dict", [(_sort_sets(key), _sort_sets(item)) for key, item in value.items()]
+    return value
+
+
+def hash_node_version(source_hash: str, node_callable: Any) -> str:
+    """Combines the source hash of a node with the values bound to its callable.
+
+    :param source_hash: Hash of the source code of the node.
+    :param node_callable: Callable of the node.
+    :return: The source hash if no values are bound, otherwise a hash of both.
+    """
+    bound_arguments = _get_bound_arguments(node_callable)
+    if not bound_arguments:
+        return source_hash
+
+    digest = hashlib.sha256(source_hash.encode())
+    for name, value in bound_arguments:
+        digest.update(name.encode())
+        try:
+            digest.update(_stable_pickle(value))
+        except Exception:  # pickling can raise anything; changes to this value go unnoticed
+            digest.update(type(value).__qualname__.encode())
+    return digest.hexdigest()
+
+
+# Module level, because an adapter with a lock can't be pickled
+_node_version_lock = threading.Lock()
+
+
+def get_node_version(
+    known_versions: dict[str, tuple[Any, str]], node_name: str, source_hash: str, node_callable: Any
+) -> str:
+    """Returns `hash_node_version`, computed once per execution. A node can run many times, e.g. in
+    a `Parallelizable` block, and the bound values can be large.
+
+    :param known_versions: Callable and version of the nodes that ran before. New ones are added.
+    :param node_name: Name of the node.
+    :param source_hash: Hash of the source code of the node.
+    :param node_callable: Callable of the node.
+    :return: The version of the node.
+    """
+    with _node_version_lock:
+        known_callable, version = known_versions.get(node_name, (None, ""))
+        if known_callable is not node_callable:
+            version = hash_node_version(source_hash, node_callable)
+            known_versions[node_name] = (node_callable, version)
+        return version
+
+
 class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
     """Class to cache node results on disk with a key based on the node code implementation and inputs.
     Following runs with the same key can load node results and skip computation.
@@ -366,6 +476,8 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
             key=CacheAdapter.nodes_history_key, default=dict()
         )
         self.used_nodes_hash: dict[str, str] = dict()
+        self.nodes_version: dict[str, str | None] = dict()
+        self._bound_versions: dict[str, tuple[Any, str]] = dict()
         self.cache.close()
 
         warnings.warn(
@@ -378,15 +490,20 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         )
 
     def run_before_graph_execution(self, *, graph: HamiltonGraph, **kwargs):
-        """Set `cache_vars` to all nodes if received None during `__init__`"""
+        """Set `cache_vars` to all nodes if received None during `__init__`, and store the
+        version of cached nodes
+        """
         self.cache = shelve.open(self.cache_path)
         if len(self.cache_vars) == 0:
             self.cache_vars = [n.name for n in graph.nodes]
+        self._bound_versions = {}
+        cache_vars = set(self.cache_vars)
+        self.nodes_version = {n.name: n.version for n in graph.nodes if n.name in cache_vars}
 
     def run_to_execute_node(
         self, *, node_name: str, node_callable: Any, node_kwargs: dict[str, Any], **kwargs
     ):
-        """Create cache key based on node callable hash (equiv. to HamiltonNode.version) and
+        """Create cache key based on the node name, `HamiltonNode.version` and
         the node inputs (`node_kwargs`).If key in cache (cache hit), load result; else (cache miss),
         compute the node and append node name to `used_nodes_hash`.
 
@@ -397,11 +514,16 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         if node_name not in self.cache_vars:
             return node_callable(**node_kwargs)
 
-        source_of_node_callable = node_callable
-        while isinstance(source_of_node_callable, partial):  # handle partials
-            source_of_node_callable = source_of_node_callable.func
-        node_hash = graph_types.hash_function_source(source_of_node_callable)
-        cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+        # The callable of a decorated node can be a wrapper that several nodes share. The version
+        # comes from the function the user wrote.
+        node_hash = self.nodes_version.get(node_name)
+        if node_hash is None:
+            source_of_node_callable = node_callable
+            while isinstance(source_of_node_callable, partial):  # handle partials
+                source_of_node_callable = source_of_node_callable.func
+            node_hash = graph_types.hash_function_source(source_of_node_callable)
+        node_hash = get_node_version(self._bound_versions, node_name, node_hash, node_callable)
+        cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
 
         from_cache = self.cache.get(cache_key, None)
         if from_cache is not None:
@@ -424,7 +546,7 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         if node_hash is None:
             return
 
-        cache_key = CacheAdapter.create_key(node_hash, node_kwargs)
+        cache_key = CacheAdapter.create_key(f"{node_name}.{node_hash}", node_kwargs)
         self.cache[cache_key] = result
 
     def run_after_graph_execution(self, *args, **kwargs):
@@ -445,8 +567,9 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         digest = hashlib.sha256()
         digest.update(node_hash.encode())
 
-        for ins in node_inputs.values():
-            digest.update(pickle.dumps(ins))
+        for name, value in node_inputs.items():
+            digest.update(name.encode())
+            digest.update(pickle.dumps(value))
 
         return digest.hexdigest()
 
