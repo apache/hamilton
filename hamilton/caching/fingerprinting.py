@@ -347,8 +347,8 @@ def _describe_pandas_values(values, codes=None) -> str:
         return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
     if dtype == object:
         inferred = pd.api.types.infer_dtype(values)
-        if inferred.startswith("mixed"):
-            # pandas can hash [1, "2"] and ["1", 2] alike. Keep the type at each position.
+        if inferred.startswith("mixed") or values.hasnans:
+            # Row hashes can conflate 1 with "1", and infer_dtype skips missing values.
             type_hashes = pd.util.hash_array(values.map(type).to_numpy())
             if codes is not None:
                 # MultiIndex levels store unique labels. Codes give their order and -1 marks gaps.

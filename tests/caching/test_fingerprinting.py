@@ -693,6 +693,16 @@ def test_hash_pandas_cycle_inside_attrs_is_unhashable():
             id="type-of-mixed-objects",
         ),
         pytest.param(
+            pd.DataFrame({"x": ["a", None]}, dtype=object),
+            pd.DataFrame({"x": ["a", np.nan]}, dtype=object),
+            id="missing-value-in-object-column",
+        ),
+        pytest.param(
+            pd.Series([1, 2], index=pd.Index([None, pd.NA], dtype=object)),
+            pd.Series([1, 2], index=pd.Index([pd.NA, None], dtype=object)),
+            id="missing-values-in-object-index",
+        ),
+        pytest.param(
             _with_attrs(pd.Series([1]), unit="m"),
             _with_attrs(pd.Series([1]), unit="ft"),
             id="attrs-of-series",
