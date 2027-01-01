@@ -15,6 +15,15 @@
 # specific language governing permissions and limitations
 # under the License.
 
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "flit==4.2.0",
+#   "flit_core==4.2.0",
+#   "twine",
+# ]
+# ///
+
 """Rebuild the Python distributions from a trusted, signature-verified ASF archive."""
 
 import argparse

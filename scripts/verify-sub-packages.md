@@ -26,6 +26,12 @@ For the core `apache-hamilton` package verification, see `scripts/verification-s
 
 ## Quick Start
 
+Start with the [release verification procedure](README.md#for-voters-verifying-a-release).
+Use the version numbers and RC identifiers in the vote. Commands below
+that install by name from PyPI are post-publication acceptance tests.
+For a candidate, install the signed wheel from the verified SVN export.
+
+
 ```bash
 # Set the versions being released
 export SDK_VERSION=0.9.0
