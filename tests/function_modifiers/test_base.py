@@ -18,9 +18,10 @@
 from collections.abc import Collection
 
 import pytest as pytest
+from mypy import api as mypy
 
 from hamilton import node, settings
-from hamilton.function_modifiers import InvalidDecoratorException, base
+from hamilton.function_modifiers import InvalidDecoratorException, base, inject, mutate, source, tag
 from hamilton.function_modifiers.base import (
     MissingConfigParametersException,
     NodeTransformer,
@@ -29,6 +30,56 @@ from hamilton.function_modifiers.base import (
 from hamilton.node import Node
 
 power_mode_k = settings.ENABLE_POWER_USER_MODE
+
+
+def test_decorators_return_original_function():
+    def total(nums: list[int]) -> int:
+        return sum(nums)
+
+    def double(value: int) -> int:
+        return value * 2
+
+    decorated = tag(owner="data")(fn=inject(nums=source("inputs"))(total))
+    assert decorated is total
+    assert mutate(total)(double) is double
+
+
+def test_decorators_preserve_signature(tmp_path, monkeypatch, pytestconfig):
+    monkeypatch.setenv("MYPYPATH", str(pytestconfig.rootpath))
+    # Strict mode reports unused ignores if the decorator stops checking arguments.
+    consumer = """
+from typing import assert_type
+from hamilton.function_modifiers import inject, mutate, source, tag
+
+@tag(owner="data")
+@inject(nums=source("inputs"))
+def total(nums: list[int], *, scale: int = 1) -> int:
+    return sum(nums) * scale
+
+assert_type(total([1, 2]), int)
+assert_type(total(nums=[1], scale=2), int)
+total(["wrong"])  # type: ignore[list-item]
+total([1], 2)  # type: ignore[call-arg]
+total([1], scale="wrong")  # type: ignore[arg-type]
+
+@mutate(total)
+def double(value: int) -> int:
+    return value * 2
+
+assert_type(double(2), int)
+double("wrong")  # type: ignore[arg-type]
+"""
+    stdout, stderr, status = mypy.run(
+        [
+            "--strict",
+            "--follow-imports=silent",
+            "--no-site-packages",
+            f"--cache-dir={tmp_path}",
+            "-c",
+            consumer,
+        ]
+    )
+    assert status == 0, stdout + stderr
 
 
 @pytest.mark.parametrize(

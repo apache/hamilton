@@ -28,7 +28,7 @@ except ImportError:
     # python3.10 and above
     EllipsisType = type(...)
 from collections.abc import Callable, Collection
-from typing import Any, Union
+from typing import Any, TypeVar, Union, cast
 
 from hamilton import node, registry, settings
 
@@ -56,9 +56,13 @@ def sanitize_function_name(name: str) -> str:
 
 
 DECORATOR_COUNTER = collections.defaultdict(int)
+_F = TypeVar("_F", bound=Callable[..., Any])
+_Call = TypeVar(
+    "_Call", bound=Callable[["NodeTransformLifecycle", Callable[..., Any]], Callable[..., Any]]
+)
 
 
-def track_decorator_usage(call_fn: Callable) -> Callable:
+def track_decorator_usage(call_fn: _Call) -> _Call:
     """Decorator to wrap the __call__ to count decorator usage.
 
     :param call_fn: the `__call__` function.
@@ -66,7 +70,7 @@ def track_decorator_usage(call_fn: Callable) -> Callable:
     """
 
     @functools.wraps(call_fn)
-    def replace__call__(self, fn):
+    def replace__call__(self, *args, **kwargs):
         global DECORATOR_COUNTER
         if self.__module__.startswith("hamilton.function_modifiers"):
             # only capture counts for hamilton decorators
@@ -75,9 +79,9 @@ def track_decorator_usage(call_fn: Callable) -> Callable:
             )
         else:
             DECORATOR_COUNTER["custom_decorator"] = DECORATOR_COUNTER["custom_decorator"] + 1
-        return call_fn(self, fn)
+        return call_fn(self, *args, **kwargs)
 
-    return replace__call__
+    return cast("_Call", replace__call__)
 
 
 class NodeTransformLifecycle(abc.ABC):
@@ -110,7 +114,7 @@ class NodeTransformLifecycle(abc.ABC):
         pass
 
     @track_decorator_usage
-    def __call__(self, fn: Callable):
+    def __call__(self, fn: _F) -> _F:
         """Calls the decorator by adding attributes using the get_lifecycle_name string.
         These attributes are the pointer to the decorator object itself, and used later in resolve_nodes below.
 
