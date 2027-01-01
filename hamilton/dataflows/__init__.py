@@ -455,13 +455,42 @@ def install_dependencies_string(dataflow: str, user: str = None, version: str = 
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as pkg_version
 
+from packaging.requirements import InvalidRequirement, Requirement
+
+
+def _parse_requirement(line: str) -> Requirement | None:
+    """Parses one requirements.txt line into a requirement.
+
+    Returns None for lines that cannot be checked against the current interpreter: comments,
+    blank lines and pip options such as ``-r other.txt`` or direct URLs.
+
+    :param line: a line from a requirements.txt file.
+    :return: the parsed requirement, or None if this line should be skipped.
+    """
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    # A "#" preceded by whitespace starts an inline comment, unless it is part of a URL fragment.
+    comment_start = stripped.find(" #")
+    if comment_start >= 0:
+        stripped = stripped[:comment_start].rstrip()
+    if not stripped:
+        return None
+    try:
+        return Requirement(stripped)
+    except InvalidRequirement:
+        logger.debug(f"Skipping requirements.txt line that is not a plain requirement: {stripped}")
+        return None
+
 
 @_track_function_call
 def are_py_dependencies_satisfied(dataflow, user=None, version="latest"):
     """Given a commit_ish, user & dataflow, reads the requirements.txt and checks if \
     those dependencies have been satisfied in the currently running python interpreter.
 
-    Note: this does not handle versions. Just whether the package is installed or not.
+    Dependencies are checked for presence, and for the version specifier when the requirements \
+    line declares one (e.g. ``pandas==2.2.3`` or ``numpy>=1.26``). Lines that cannot be checked \
+    against the interpreter - comments, pip options, direct URLs - are skipped.
 
     :param dataflow: the name of the dataflow.
     :param user: the github name of the user. None if DAGWorks official.
@@ -484,37 +513,27 @@ def are_py_dependencies_satisfied(dataflow, user=None, version="latest"):
         logger.info(f"requirements.txt not found at {requirements_path}")
         return True
 
-    # Get list of currently installed packages
     with open(requirements_path, "r") as req_file:
         lines = req_file.readlines()
 
-        for line in lines:
-            line = line.strip()
-            equals = line.find("=")
-            less_than = line.find("<")
-            greater_than = line.find(">")
-            version_marker = min(equals, less_than, greater_than)
-            if version_marker > 0:
-                package_name, required_version = (
-                    line[:version_marker],
-                    line[version_marker + 1 :],
-                )
-            else:
-                package_name = line
-                required_version = None
-            required_version  # noqa here for now...
-            try:
-                installed_version = pkg_version(package_name)
-                installed_version  # noqa here for now..
-            except PackageNotFoundError:
-                logger.info(f"Package '{package_name}' is not installed.")
-                return False
-
-            # TODO: Check version if specified
-            # if required_version and installed_version != required_version:
-            #     logger.info(
-            #         f"Package '{package_name}' version mismatch. Required: {required_version}, Installed: {installed_version}")
-            #     return False
+    for line in lines:
+        requirement = _parse_requirement(line)
+        if requirement is None:
+            continue
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            # The environment marker says this requirement does not apply to this interpreter.
+            continue
+        try:
+            installed_version = pkg_version(requirement.name)
+        except PackageNotFoundError:
+            logger.info(f"Package '{requirement.name}' is not installed.")
+            return False
+        if requirement.specifier and not requirement.specifier.contains(installed_version):
+            logger.info(
+                f"Package '{requirement.name}' does not satisfy '{requirement.specifier}'. "
+                f"Installed version: {installed_version}."
+            )
+            return False
 
     logger.info("All requirements are satisfied.")
     return True
