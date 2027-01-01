@@ -18,7 +18,8 @@
 import inspect
 
 import pandas as pd
-from kedro.pipeline import node
+import pytest
+from kedro.pipeline import node, pipeline
 
 from hamilton.plugins import h_kedro
 
@@ -73,3 +74,45 @@ def test_parse_k_node_dict_outputs():
     assert "multi_outputs" in node_names
     assert "a" in node_names
     assert "b" in node_names
+
+
+def _plain_tuple(x: int) -> tuple:
+    return x + 1, x + 2
+
+
+def _typed_tuple(x: int) -> tuple[int, int]:
+    return x + 1, x + 2
+
+
+def _list(x: int) -> list[int]:
+    return [x + 1, x + 2]
+
+
+def _dict(x: int) -> dict[str, int]:
+    return {"first": x + 1, "second": x + 2}
+
+
+@pytest.mark.parametrize(
+    ("func", "outputs"),
+    [
+        (_plain_tuple, ["a", "b"]),
+        (_typed_tuple, ["a", "b"]),
+        (_list, ["a", "b"]),
+        (_dict, {"first": "a", "second": "b"}),
+    ],
+)
+def test_multiple_outputs_get_their_values(func, outputs):
+    annotations = func.__annotations__.copy()
+    kedro_pipeline = pipeline([node(func=func, inputs="x", outputs=outputs)])
+
+    # a pipeline can be converted more than once
+    for _ in range(2):
+        dr = h_kedro.kedro_pipeline_to_driver(kedro_pipeline)
+        assert dr.execute(["a", "b"], inputs={"x": 1}) == {"a": 2, "b": 3}
+    assert func.__annotations__ == annotations
+
+
+def test_single_dict_output_gets_the_value_of_its_key():
+    kedro_pipeline = pipeline([node(func=_dict, inputs="x", outputs={"second": "b"})])
+    dr = h_kedro.kedro_pipeline_to_driver(kedro_pipeline)
+    assert dr.execute(["b"], inputs={"x": 1}) == {"b": 3}

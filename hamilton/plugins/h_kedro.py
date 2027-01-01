@@ -27,25 +27,33 @@ from hamilton.lifecycle import base as lifecycle_base
 from hamilton.node import Node as HNode
 
 
-def expand_k_node(base_node: HNode, outputs: list[str]) -> list[HNode]:
+def _returns_dict() -> dict: ...
+
+
+def expand_k_node(base_node: HNode, outputs: list[str] | dict[str, str]) -> list[HNode]:
     """Manually apply `@extract_fields()` on a Hamilton node.Node for a Kedro
     node that specifies >1 `outputs`.
 
     The number of nodes == len(outputs) + 1 because it includes the `base_node`
+
+    :param outputs: the dataset names in the order of the returned tuple or list, or a mapping
+        of the keys of the returned dictionary to the dataset names.
     """
+    names = list(outputs.values()) if isinstance(outputs, dict) else outputs
 
-    def _convert_output_from_tuple_to_dict(node_result: Any, node_kwargs: dict[str, Any]):
-        return {out: v for out, v in zip(outputs, node_result, strict=False)}
+    def _name_outputs(node_result: Any, node_kwargs: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(outputs, dict):
+            return {name: node_result[key] for key, name in outputs.items()}
+        if isinstance(node_result, dict):
+            return node_result
+        return dict(zip(names, node_result, strict=False))
 
+    base_node = base_node.transform_output(_name_outputs, dict)
     # NOTE isinstance(Any, type) is False for Python < 3.11
-    extractor = extract_fields(fields={out: Any for out in outputs})
-    func = base_node.originating_functions[0]
-    if issubclass(func.__annotations__["return"], tuple):
-        base_node = base_node.transform_output(_convert_output_from_tuple_to_dict, dict)
-        func.__annotations__["return"] = dict
-
-    extractor.validate(func)
-    return list(extractor.transform_node(base_node, {}, func))
+    extractor = extract_fields(fields={name: Any for name in names})
+    # the function of the Kedro node can have any return annotation, and it must not be changed
+    extractor.validate(_returns_dict)
+    return list(extractor.transform_node(base_node, {}, _returns_dict))
 
 
 def k_node_to_h_nodes(node: KNode) -> list[HNode]:
@@ -53,6 +61,8 @@ def k_node_to_h_nodes(node: KNode) -> list[HNode]:
     If the Kedro node specifies 1 output, generate 1 Hamilton node.
     If it generate >1 output, generate len(outputs) + 1 to include the base node + extracted fields.
     """
+    # `node.outputs` only lists the dataset names, without the keys of a dictionary
+    k_outputs = node._outputs
     # determine if more than one output
     node_names = []
     if isinstance(node.outputs, list):
@@ -85,7 +95,11 @@ def k_node_to_h_nodes(node: KNode) -> list[HNode]:
 
     # if Kedro node defines multiple outputs, use `@extract_fields()`
     if len(node_names) > 1:
-        h_nodes = expand_k_node(base_node, node_names)
+        outputs = k_outputs if isinstance(k_outputs, dict) else node_names
+        h_nodes = expand_k_node(base_node, outputs)
+    elif isinstance(k_outputs, dict):
+        (key,) = k_outputs
+        h_nodes = [base_node.transform_output(lambda result, _: result[key], Any)]
     else:
         h_nodes = [base_node]
 
