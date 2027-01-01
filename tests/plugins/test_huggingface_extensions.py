@@ -20,7 +20,8 @@ import pathlib
 
 import lancedb
 import numpy as np
-from datasets import Dataset, DatasetDict
+import pytest
+from datasets import Dataset, DatasetDict, IterableDataset, IterableDatasetDict
 
 from hamilton.plugins import huggingface_extensions
 
@@ -41,6 +42,37 @@ def test_hfds_loader():
     assert reader.applies_to(DatasetDict)
     assert reader.applies_to(Dataset)
     assert ds.shape == {"train": (1, 3)}
+    assert metadata["dataset_metadata"]["rows"] == {"train": 1}
+
+
+@pytest.mark.parametrize(
+    ("split", "expected_type", "expected_columns"),
+    [
+        (None, IterableDatasetDict, {"train": ["col1", "col2", "col3"]}),
+        ("train", IterableDataset, ["col1", "col2", "col3"]),
+    ],
+)
+def test_hfds_loader_streaming(split, expected_type, expected_columns):
+    reader = huggingface_extensions.HuggingFaceDSLoader(
+        "tests/resources/hf_datasets", split=split, streaming=True
+    )
+    ds, metadata = reader.load_data(expected_type)
+
+    assert isinstance(ds, expected_type)
+    assert len(list(ds["train"] if split is None else ds)) == 1
+    assert metadata["dataset_metadata"] == {"rows": None, "columns": expected_columns}
+
+
+@pytest.mark.skipif(
+    not hasattr(IterableDataset, "to_parquet"), reason="Requires IterableDataset.to_parquet"
+)
+def test_hfds_parquet_saver_streaming(tmp_path: pathlib.Path):
+    file_path = tmp_path / "testhf.parquet"
+    saver = huggingface_extensions.HuggingFaceDSParquetSaver(file_path)
+    metadata = saver.save_data(Dataset.from_dict({"a": [1, 2, 3]}).to_iterable_dataset())
+
+    assert Dataset.from_parquet(str(file_path), cache_dir=str(tmp_path))["a"][:] == [1, 2, 3]
+    assert metadata["dataset_metadata"] == {"rows": None, "columns": ["a"]}
 
 
 def test_hfds_parquet_saver(tmp_path: pathlib.Path):
@@ -56,11 +88,14 @@ def test_hfds_parquet_saver(tmp_path: pathlib.Path):
         "size_in_bytes": None,
     }
     assert "file_metadata" in metadata
-    assert huggingface_extensions.HuggingFaceDSParquetSaver.applicable_types() == list(
-        huggingface_extensions.HF_types
-    )
-    assert saver.applies_to(DatasetDict)
+    assert huggingface_extensions.HuggingFaceDSParquetSaver.applicable_types() == [
+        Dataset,
+        IterableDataset,
+    ]
     assert saver.applies_to(Dataset)
+    assert saver.applies_to(IterableDataset)
+    assert not saver.applies_to(DatasetDict)
+    assert not saver.applies_to(IterableDatasetDict)
 
 
 def test_hfds_lancedb_saver(tmp_path: pathlib.Path):

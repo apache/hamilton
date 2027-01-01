@@ -53,6 +53,8 @@ from hamilton.io.data_adapters import DataLoader, DataSaver
 COLUMN_FRIENDLY_DF_TYPE = False
 
 HF_types = (DatasetDict, Dataset, IterableDatasetDict, IterableDataset)
+# a Parquet file holds one split, so the dictionary types can't be saved to it
+HF_single_split_types = (Dataset, IterableDataset)
 
 
 @dataclasses.dataclass
@@ -105,7 +107,13 @@ class HuggingFaceDSLoader(DataLoader):
         ds = load_dataset(self.path, **self._get_loading_kwargs())
         is_dataset = isinstance(ds, Dataset)
         f_meta = {"path": self.path}
-        ds_meta = {"rows": ds.num_rows, "columns": ds.column_names}
+        if isinstance(ds, IterableDatasetDict):
+            # it has no column_names of its own in older versions of datasets
+            columns = {name: split.column_names for name, split in ds.items()}
+        else:
+            columns = ds.column_names
+        # streaming datasets are read lazily, so their number of rows isn't known
+        ds_meta = {"rows": getattr(ds, "num_rows", None), "columns": columns}
         if is_dataset:
             ds_meta["size_in_bytes"] = ds.size_in_bytes
             ds_meta["features"] = ds.features.to_dict()
@@ -126,11 +134,11 @@ class HuggingFaceDSParquetSaver(DataSaver):
 
     @classmethod
     def applicable_types(cls) -> Collection[type]:
-        return list(HF_types)
+        return list(HF_single_split_types)
 
     @classmethod
     def applies_to(cls, type_: type[type]) -> bool:
-        return type_ in HF_types
+        return type_ in HF_single_split_types
 
     def _get_saving_kwargs(self) -> dict:
         # Puts kwargs in a dict
@@ -144,12 +152,13 @@ class HuggingFaceDSParquetSaver(DataSaver):
 
         return kwargs
 
-    def save_data(self, ds: HF_types) -> dict[str, Any]:
+    def save_data(self, ds: HF_single_split_types) -> dict[str, Any]:
         """Saves the data to parquet."""
         is_dataset = isinstance(ds, Dataset)
         ds.to_parquet(self.path_or_buf, **self._get_saving_kwargs())
         ds_meta = {
-            "rows": ds.num_rows,
+            # streaming datasets are read lazily, so their number of rows isn't known
+            "rows": getattr(ds, "num_rows", None),
             "columns": ds.column_names,
         }
         if is_dataset:
