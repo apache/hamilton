@@ -18,6 +18,7 @@
 import collections
 import sys
 import typing
+from types import UnionType
 from typing import Annotated, Any, Union
 
 import pandas as pd
@@ -106,6 +107,16 @@ def test_custom_subclass_check(param_type, requested_type, expected):
         (pd.Series, pd.Series, True),
         (list, pd.Series, False),
         (dict, pd.Series, False),
+        (int | str | float, int | str, True),
+        (object, int | str, True),
+        (str, int | str, False),
+        (int | str, int | float, False),
+        (int | None, int | None, True),
+        (int | str | None, int | None, True),
+        (int, UnionType, False),
+        (int | str, htypes.Parallelizable[int] | str, False),
+        (int, int | None, False),
+        (int, htypes.Parallelizable[int], True),
     ],
 )
 def test_types_match(param_type, required_type, expected):

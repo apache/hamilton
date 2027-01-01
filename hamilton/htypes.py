@@ -79,6 +79,14 @@ def custom_subclass_check(requested_type: type, param_type: type):
         return True
     if _safe_subclass(requested_type, param_type):
         return True
+    if typing_inspect.is_union_type(requested_type):
+        requested_args = _get_args(requested_type)
+        if requested_args:
+            return all(
+                _get_origin(arg) not in (Parallelizable, Collect)
+                and custom_subclass_check(arg, param_type)
+                for arg in requested_args
+            )
     if typing_inspect.is_union_type(param_type):
         for arg in _get_args(param_type):
             if custom_subclass_check(requested_type, arg):
