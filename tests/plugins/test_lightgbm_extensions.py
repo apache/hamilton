@@ -62,31 +62,42 @@ def test_lightgbm_file_writer(
 
 @pytest.mark.parametrize(
     "fitted_lightgbm",
-    [fitted_lightgbm_model(), fitted_lightgbm_booster(), fitted_lightgbm_cvbooster()],
+    [fitted_lightgbm_booster(), fitted_lightgbm_cvbooster()],
 )
-def test_xgboost_model_file_reader(
-    fitted_lightgbm: lightgbm.LGBMModel | lightgbm.Booster | lightgbm.CVBooster,
+def test_lightgbm_file_reader(
+    fitted_lightgbm: lightgbm.Booster | lightgbm.CVBooster,
     tmp_path: pathlib.Path,
 ) -> None:
     model_path = tmp_path / "model.lgbm"
-    if isinstance(fitted_lightgbm, lightgbm.LGBMModel):
-        fitted_lightgbm.booster_.save_model(filename=model_path)
-    else:
-        fitted_lightgbm.save_model(filename=model_path)
+    fitted_lightgbm.save_model(filename=model_path)
     reader = LightGBMFileReader(path=model_path)
 
+    assert LightGBMFileReader.applies_to(type(fitted_lightgbm))
     model, metadata = reader.load_data(type(fitted_lightgbm))
 
-    assert LightGBMFileReader.applicable_types() == [
-        lightgbm.LGBMModel,
-        lightgbm.Booster,
-        lightgbm.CVBooster,
-    ]
     if isinstance(model, lightgbm.Booster):
         assert model.num_trees() > 0
-    elif isinstance(model, lightgbm.CVBooster):
-        assert len(model.boosters) > 0
-    elif isinstance(model, lightgbm.LGBMModel):
-        assert model.get_params().get("model_file", False)
     else:
-        raise TypeError(f"LightGBMFileReader loaded model of type {type(model)}.")
+        assert len(model.boosters) > 0
+    assert metadata[FILE_METADATA]["path"] == str(model_path)
+
+
+def test_lightgbm_model_is_loaded_as_a_booster(tmp_path: pathlib.Path) -> None:
+    model_path = tmp_path / "model.lgbm"
+    fitted = fitted_lightgbm_model()
+    LightGBMFileWriter(path=model_path).save_data(fitted)
+
+    booster, _ = LightGBMFileReader(path=model_path).load_data(lightgbm.Booster)
+
+    np.testing.assert_allclose(booster.predict([[0], [1]]), fitted.predict([[0], [1]]))
+
+
+@pytest.mark.parametrize("type_", [lightgbm.LGBMModel, lightgbm.LGBMRegressor])
+def test_lightgbm_file_reader_rejects_lgbm_model(type_: type, tmp_path: pathlib.Path) -> None:
+    model_path = tmp_path / "model.lgbm"
+    LightGBMFileWriter(path=model_path).save_data(fitted_lightgbm_model())
+
+    # the loaded model would not be fitted
+    assert not LightGBMFileReader.applies_to(type_)
+    with pytest.raises(TypeError, match="Load it as a lightgbm.Booster"):
+        LightGBMFileReader(path=model_path).load_data(type_)
