@@ -534,6 +534,84 @@ def test_hash_numpy_different_dtypes_differ():
     assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
 
 
+@pytest.mark.parametrize("dtype", [object, [("name", object), ("qty", np.int64)]])
+def test_hash_numpy_object_array_uses_cell_values(dtype):
+    """Object arrays store references, so equal cells can have different raw bytes."""
+
+    def build(name):
+        # join() creates a new string on every call
+        cell = " ".join([name, "smith"])
+        return np.array([cell if dtype is object else (cell, 1)], dtype=dtype)
+
+    # all three arrays stay alive, so no address can be reused
+    a, same, other = build("alice"), build("alice"), build("bob")
+    assert a.tobytes() != same.tobytes()
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(same)
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(other)
+
+
+def test_hash_numpy_object_array_different_shapes_differ():
+    a = np.array(["a", "b", "c", "d"], dtype=object)
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(a.reshape(2, 2))
+
+
+@pytest.mark.parametrize(
+    ("cells", "other_cells"),
+    [
+        (["a", "x"], ["b", "x"]),
+        (["ab", "c"], ["a", "bc"]),
+        (["", "a"], ["a", ""]),
+        (["1", "x"], [1, "x"]),
+        ([1, "x"], [1.0, "x"]),
+        ([True, "x"], ["True", "x"]),
+        ([1, "x"], [True, "x"]),
+        ([None, "x"], ["None", "x"]),
+        ([0.0, "x"], [-0.0, "x"]),
+        (["é", "x"], ["e", "x"]),
+    ],
+)
+def test_hash_numpy_object_array_different_primitive_cells_differ(cells, other_cells):
+    a = np.array(cells, dtype=object)
+    b = np.array(other_cells, dtype=object)
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(a.copy())
+
+
+@pytest.mark.parametrize("cell", ["short", "long" * 100_000, {"price": 1.0}])
+def test_hash_numpy_object_array_uses_cells_of_all_blocks(cell):
+    a = np.array([f"name {i}" for i in range(2500)] + [cell], dtype=object)
+    b = a.copy()
+    assert fingerprinting.hash_value(a) == fingerprinting.hash_value(b)
+
+    b[2000] = "other"
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+    b = a.copy()
+    b[-1] = "other"
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
+def test_hash_numpy_object_array_keeps_the_type_of_a_sequence_cell():
+    a = np.empty(1, dtype=object)
+    b = np.empty(1, dtype=object)
+    a[0] = [1]
+    b[0] = (1,)
+
+    assert fingerprinting.hash_value(a) != fingerprinting.hash_value(b)
+
+
+def test_hash_numpy_object_array_that_contains_itself_is_unhashable():
+    a = np.empty(1, dtype=object)
+    a[0] = a
+
+    assert fingerprinting.hash_value(a) == fingerprinting.UNHASHABLE
+
+
+def test_hash_numpy_object_array_propagates_unhashable_cell():
+    a = np.array([object()], dtype=object)
+    assert fingerprinting.hash_value(a) == fingerprinting.UNHASHABLE
+
+
 def test_hash_pandas_same_data_matches():
     """Identical pandas DataFrames must produce the same hash (determinism)."""
     a = pd.DataFrame({"x": [1, 2], "y": [3, 4]})

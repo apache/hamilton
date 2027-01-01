@@ -35,6 +35,7 @@ implementation should pass the `depth` parameter to prevent `RecursionError`.
 
 from __future__ import annotations
 
+import array
 import base64
 import datetime
 import functools
@@ -416,6 +417,32 @@ def hash_polars_column(obj, *args, depth: int = 0, **kwargs) -> str:
     return hash_polars_dataframe(obj.to_frame(), depth=depth)
 
 
+# one byte per type, so that cells such as 1, "1" and 1.0 stay different
+_PRIMITIVE_CODES = {str: 0, int: 1, float: 2, bool: 3, NoneType: 4}
+_BLOCK_CELLS = 1024
+# blocks with more characters are hashed cell by cell, to not copy long texts
+_BLOCK_MAX_CHARS = 256 * _BLOCK_CELLS
+
+
+def _hash_cell_block(cells: list, depth: int) -> str:
+    """Hash a block of cells, with a single hash call if all are short primitives.
+
+    The lengths mark where each cell ends, so ``["ab", "c"]`` and ``["a", "bc"]`` differ.
+    """
+    if _PRIMITIVE_CODES.keys() >= set(map(type, cells)):
+        texts = list(map(str, cells))
+        lengths = array.array("Q", map(len, texts))
+        if sum(lengths) <= _BLOCK_MAX_CHARS:
+            types = bytes(map(_PRIMITIVE_CODES.__getitem__, map(type, cells)))
+            return _hash_bytes(types + lengths.tobytes() + "".join(texts).encode())
+    block_hash = hash_sequence(cells, depth=depth)
+    if block_hash == UNHASHABLE:
+        return UNHASHABLE
+    # hash_sequence gives [1] and (1,) the same hash, but a node can tell the cells apart
+    types = ",".join(type(cell).__qualname__ for cell in cells)
+    return _hash_bytes(f"{types}:{block_hash}".encode())
+
+
 @hash_value.register(h_databackends.AbstractNumpyArray)
 def hash_numpy_array(obj, *args, depth: int = 0, **kwargs) -> str:
     """Hash a numpy array including shape and dtype metadata.
@@ -425,4 +452,18 @@ def hash_numpy_array(obj, *args, depth: int = 0, **kwargs) -> str:
     identical bit patterns) would produce identical hashes.
     """
     metadata = f"{obj.shape}:{obj.dtype}".encode()
+    if obj.dtype.hasobject:
+        # a cell can be the array itself
+        if depth > MAX_DEPTH:
+            return UNHASHABLE
+        # the buffer holds references to the cells instead of their values
+        cells = obj.ravel()
+        block_hashes = []
+        for start in range(0, cells.size, _BLOCK_CELLS):
+            block = cells[start : start + _BLOCK_CELLS].tolist()
+            block_hash = _hash_cell_block(block, depth=depth)
+            if block_hash == UNHASHABLE:
+                return UNHASHABLE
+            block_hashes.append(block_hash)
+        return hash_bytes(metadata + "".join(block_hashes).encode())
     return hash_bytes(metadata + obj.tobytes(), depth=depth)
