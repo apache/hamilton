@@ -74,13 +74,22 @@ class DltResourceLoader(DataLoader):
         pipeline = dlt.pipeline(
             pipeline_name="Hamilton-DltResourceLoader", destination="filesystem"
         )
-        pipeline.extract(self.resource, loader_file_format="parquet")
+        extract_info = pipeline.extract(self.resource, loader_file_format="parquet")
         normalize_info = pipeline.normalize()
 
+        # dlt normalizes the table name, which can also differ from the name of the resource.
+        # Normalizing can also move a nested list to a table of its own with the same resource, so
+        # only keep the tables that were extracted.
+        extracted = extract_info.load_packages[0].jobs["new_jobs"]
+        table_names = {
+            name
+            for name in (job.job_file_info.table_name for job in extracted)
+            if pipeline.default_schema.tables[name].get("resource") == self.resource.name
+        }
         partition_file_paths = []
         package = normalize_info.load_packages[0]
         for job in package.jobs["new_jobs"]:
-            if job.job_file_info.table_name == self.resource.name:
+            if job.job_file_info.table_name in table_names:
                 partition_file_paths.append(job.file_path)
 
         # TODO use pyarrow directly to support different dataframe libraries
