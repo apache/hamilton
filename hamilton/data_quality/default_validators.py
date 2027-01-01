@@ -32,6 +32,8 @@ class DataInRangeValidatorPandasSeries(base.BaseDefaultValidator):
     def __init__(self, range: tuple[float, float], importance: str):
         """Data validator that tells if data is in a range. This applies to primitives (ints, floats).
 
+        Note: empty/NA values are not in the range.
+
         :param range: Inclusive range of parameters
         """
         super(DataInRangeValidatorPandasSeries, self).__init__(importance=importance)
@@ -50,7 +52,8 @@ class DataInRangeValidatorPandasSeries(base.BaseDefaultValidator):
 
     def validate(self, data: pd.Series) -> base.ValidationResult:
         min_, max_ = self.range
-        between = data.between(min_, max_, inclusive="both")
+        # Nullable dtypes give pd.NA for missing values, and value_counts() drops it.
+        between = data.between(min_, max_, inclusive="both").fillna(False)
         counts = between.value_counts().to_dict()
         in_range = counts.get(True, 0)
         out_range = counts.get(False, 0)
