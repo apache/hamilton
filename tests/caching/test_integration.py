@@ -1031,6 +1031,29 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
         assert results["total"] == 3
 
 
+@pytest.mark.parametrize("multiindex", [False, True], ids=["column", "multiindex"])
+def test_cache_distinguishes_mixed_types(tmp_path, multiindex):
+    def first_type(data: pd.DataFrame) -> str:
+        value = data.index[0][0] if multiindex else data["x"].iat[0]
+        return type(value).__name__
+
+    module = ad_hoc_utils.create_temporary_module(first_type)
+    dr = driver.Builder().with_modules(module).with_cache(path=tmp_path).build()
+
+    def run(values):
+        if multiindex:
+            index = pd.MultiIndex.from_arrays([values, ["a", "b"]])
+            data = pd.DataFrame({"x": [1, 2]}, index=index)
+        else:
+            data = pd.DataFrame({"x": values}, dtype=object)
+        return dr.execute(["first_type"], inputs={"data": data})
+
+    assert run([1, "2"]) == {"first_type": "int"}
+    assert run(["1", 2]) == {"first_type": "str"}
+    assert run(["1", 2]) == {"first_type": "str"}
+    check_execution(dr.cache, did_not=["first_type"])
+
+
 def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
     """A new LazyFrame often gets the memory address of the one from the run before."""
     polars = pytest.importorskip("polars")

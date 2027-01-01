@@ -334,7 +334,7 @@ def hash_set(obj, *args, depth: int = 0, **kwargs) -> str:
     return _hash_bytes(buffer)
 
 
-def _describe_pandas_values(values) -> str:
+def _describe_pandas_values(values, codes=None) -> str:
     """Describe the dtype of a pandas Series or Index.
 
     Neither ``str(dtype)`` nor the row hashes include the categories, their order, or
@@ -346,13 +346,29 @@ def _describe_pandas_values(values) -> str:
     if isinstance(dtype, pd.CategoricalDtype):
         return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
     if dtype == object:
-        return f"{dtype}:{pd.api.types.infer_dtype(values)}"
+        inferred = pd.api.types.infer_dtype(values)
+        if inferred.startswith("mixed") or values.hasnans:
+            # Row hashes can conflate 1 with "1", and infer_dtype skips missing values.
+            type_hashes = pd.util.hash_array(values.map(type).to_numpy())
+            if codes is not None:
+                # MultiIndex levels store unique labels. Codes give their order and -1 marks gaps.
+                type_hashes = pd.api.extensions.take(
+                    type_hashes, codes, allow_fill=True, fill_value=0
+                )
+            return f"{dtype}:{inferred}:{_hash_bytes(type_hashes.tobytes())}"
+        return f"{dtype}:{inferred}"
     return str(dtype)
 
 
 def _describe_pandas_index(index) -> str:
     """Describe the names, dtypes (including a time zone) and frequency of an index."""
-    levels = [_describe_pandas_values(level) for level in getattr(index, "levels", [index])]
+    if hasattr(index, "levels"):
+        levels = [
+            _describe_pandas_values(level, codes)
+            for level, codes in zip(index.levels, index.codes, strict=True)
+        ]
+    else:
+        levels = [_describe_pandas_values(index)]
     return f"{list(index.names)}:{levels}:{getattr(index, 'freq', None)}"
 
 
@@ -373,6 +389,19 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
     """
     from pandas.util import hash_pandas_object
 
+    # DataFrame.items() can deep-copy attrs, so check for cycles before hashing rows.
+    hashed_attrs = None
+    if attrs := getattr(obj, "attrs", None):
+        if depth > MAX_DEPTH:
+            return UNHASHABLE
+        try:
+            hashed_attrs = hash_value(attrs, depth=depth + 1)
+        except RecursionError:
+            # A container inside attrs can refer to itself without revisiting this object.
+            return UNHASHABLE
+        if hashed_attrs == UNHASHABLE:
+            return UNHASHABLE
+
     try:
         row_hashes = hash_pandas_object(obj).values.tobytes()
     except TypeError:
@@ -385,10 +414,7 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
     # an Index has no index of its own and no attrs
     schema += f":{_describe_pandas_index(getattr(obj, 'index', obj))}"
-    if attrs := getattr(obj, "attrs", None):
-        hashed_attrs = hash_value(attrs, depth=depth + 1)
-        if hashed_attrs == UNHASHABLE:
-            return UNHASHABLE
+    if hashed_attrs is not None:
         schema += f":{hashed_attrs}"
     return _hash_bytes(schema.encode() + row_hashes)
 
