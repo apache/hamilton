@@ -75,6 +75,19 @@ def _print_section(title: str) -> None:
 # ============================================================================
 
 
+def verified_signer(artifact_path, signature_path) -> str:
+    """Return the signing fingerprint. A revoked key can still emit VALIDSIG."""
+    status = subprocess.check_output(
+        ["gpg", "--batch", "--status-fd=1", "--verify", signature_path, artifact_path], text=True
+    )
+    if re.search(r"^\[GNUPG:\] REVKEYSIG ", status, re.MULTILINE):
+        raise ValueError(f"Signature from a revoked key for {artifact_path}")
+    matches = re.findall(r"^\[GNUPG:\] VALIDSIG ([A-F0-9]+) ", status, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"Expected one valid GPG signature for {artifact_path}")
+    return matches[0]
+
+
 def _verify_artifact_signature(artifact_path: str, signature_path: str) -> bool:
     """Verify GPG signature of artifact."""
     print(f"  Verifying GPG signature: {os.path.basename(signature_path)}")
@@ -84,22 +97,12 @@ def _verify_artifact_signature(artifact_path: str, signature_path: str) -> bool:
         return False
 
     try:
-        result = subprocess.run(
-            ["gpg", "--verify", signature_path, artifact_path],
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            print("    ✓ GPG signature is valid")
-            return True
-        else:
-            print("    ✗ GPG signature verification failed")
-            if result.stderr:
-                print(f"    Error: {result.stderr.decode()}")
-            return False
-    except subprocess.CalledProcessError:
-        print("    ✗ Error running GPG")
+        fingerprint = verified_signer(artifact_path, signature_path)
+    except (subprocess.CalledProcessError, ValueError) as error:
+        print(f"    ✗ GPG signature verification failed: {error}")
         return False
+    print(f"    ✓ GPG signature is valid ({fingerprint})")
+    return True
 
 
 def _verify_artifact_checksum(artifact_path: str, checksum_path: str) -> bool:

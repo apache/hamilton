@@ -27,6 +27,7 @@
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -115,7 +116,7 @@ def check_prerequisites(args):
     if args.sign:
         required_tools.append("gpg")
     if args.upload:
-        required_tools.append("svn")
+        required_tools.append("svnmucc")
     if args.package == "ui":
         required_tools.extend(["node", "npm"])
     for tool in required_tools:
@@ -325,60 +326,33 @@ def svn_upload(package_name: str, version, rc_num, files_to_import: list[str], a
     # Include package name in SVN path for multi-package support
     svn_path = f"{SVN_DEV}/{PROJECT_SHORT_NAME}/{package_name}/{version}-RC{rc_num}"
 
-    try:
-        # Create a new directory for the release candidate.
-        # Tolerate an already-existing directory (e.g. re-running after a
-        # partial upload): mkdir failing because the path exists is not fatal,
-        # we still want to import the files below.
-        print(
-            f"Creating directory for {package_name} {version}-incubating-RC{rc_num}... at {svn_path}"
-        )
-        mkdir_result = subprocess.run(
-            [
-                "svn",
-                "mkdir",
-                "--parents",
-                "-m",
-                f"Creating directory for {package_name} {version}-incubating-RC{rc_num}",
-                svn_path,
-            ],
-            capture_output=True,
-            text=True,
-        )
-        if mkdir_result.returncode != 0:
-            if "already exists" in (mkdir_result.stderr or ""):
-                print(f"Directory already exists at {svn_path}, continuing to import files.")
-            else:
-                print(f"Error creating SVN directory: {mkdir_result.stderr.strip()}")
-                return None
-
-        # Use svn import for the new directory.
-        for file_path in files_to_import:
-            subprocess.run(
-                [
-                    "svn",
-                    "import",
-                    file_path,
-                    f"{svn_path}/{os.path.basename(file_path)}",
-                    "-m",
-                    f"Adding {os.path.basename(file_path)}",
-                    "--username",
-                    apache_id,
-                ],
-                check=True,
-            )
-            print(f"Imported {file_path} to {svn_path}")
-
-        print(f"Artifacts successfully uploaded to: {svn_path}")
-        return svn_path
-
-    except subprocess.CalledProcessError as e:
-        print(f"Error during SVN upload: {e}")
-        print("Make sure you have svn access configured for your Apache ID.")
-        return None
+    # Stage the signed set in a single revision. A retry must use a new RC if the
+    # existing one has already been published for voting.
+    actions = ["mkdir", svn_path]
+    for file_path in files_to_import:
+        actions.extend(["put", file_path, f"{svn_path}/{Path(file_path).name}"])
+    result = subprocess.run(
+        [
+            "svnmucc",
+            "--username",
+            apache_id,
+            "-m",
+            f"Stage {package_name} {version} RC{rc_num}",
+            *actions,
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    print(result.stdout, end="")
+    # Read the committed revision directly. HEAD may already have advanced.
+    match = re.search(r"^r([0-9]+)\b", result.stdout, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Staged {svn_path} but could not identify the committed revision")
+    return svn_path, match[1]
 
 
-def generate_email_template(package_name: str, version, rc_num, svn_url):
+def generate_email_template(package_name: str, version, rc_num, svn_url, revision):
     """Generates the content for the [VOTE] email."""
     print("Generating email template...")
     version_with_incubating = f"{version}-incubating"
@@ -403,6 +377,9 @@ This release includes the following changes (see CHANGELOG for details):
 
 The artifacts for this release candidate can be found at:
 {svn_url}
+
+Both votes cover SVN revision {revision}. Export the exact candidate with
+svn export --ignore-externals {svn_url}@{revision} candidate
 
 The Git tag to be voted upon is:
 {tag}
@@ -516,10 +493,8 @@ def main(argv=None):
             print(f"Created local tag {tag}")
 
     if args.upload:
-        url = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
-        if not url:
-            sys.exit("SVN upload failed.")
-        generate_email_template(name, args.version, args.rc_num, url)
+        url, revision = svn_upload(name, args.version, args.rc_num, artifacts, args.apache_id)
+        generate_email_template(name, args.version, args.rc_num, url, revision)
         print(f"Push the RC tag manually before calling the vote: git push origin refs/tags/{tag}")
 
 

@@ -43,8 +43,7 @@ OPTIONS:
     --help                 Show this help message
 
 EXAMPLES:
-    # Official release (requires PMC approval)
-    $0 --version 0.0.17 --type release --tag-latest
+    # For official releases, dispatch the signed UI release workflow on main.
 
     # Release candidate
     $0 --version 0.0.18 --type rc --rc-number 1

@@ -159,3 +159,6 @@ examples/**/hamilton-env
 
 # rendered by each redirect package's build.sh from its pyproject.toml.template
 sf-hamilton*-redirect/pyproject.toml
+
+# Locally verified SVN exports and promotion receipts
+/release-dist/

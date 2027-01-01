@@ -145,26 +145,22 @@ This creates:
 
 ### Building Official Releases
 
-After PMC approval, build and tag the official release:
+After both votes pass and the UI version is promoted to release SVN,
+dispatch **Publish images from a signed Hamilton UI release** on `main`.
+Enter the approved version. Verify the frontend and backend version tags
+on Docker Hub and record each multi-platform image digest.
+
+If a separate update to `:latest` is approved, point it at each published
+digest. Rebuilding from a local checkout could overwrite the approved version.
+For each repository, set `IMAGE` to its name and `DIGEST` to its verified
+`sha256:…` index digest, then run
 
 ```bash
-cd ui
-./buildx_and_push.sh --version 0.0.17 --type release --tag-latest
+docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE@$DIGEST"
+docker buildx imagetools inspect "$IMAGE:latest"
 ```
 
-**Interactive Prompt:**
-```
-WARNING: You are about to tag this build as :latest
-This should ONLY be done for PMC-approved releases.
-
-Has this release been approved by the Apache Hamilton PMC? (yes/no):
-```
-
-Type `yes` to proceed. This creates:
-- `apache/hamilton-ui-frontend:0.0.17`
-- `apache/hamilton-ui-frontend:latest`
-- `apache/hamilton-ui-backend:0.0.17`
-- `apache/hamilton-ui-backend:latest`
+Check that the resulting digest matches the approved index.
 
 ### Building Snapshots
 
@@ -228,9 +224,10 @@ the ASF.
 
 ## Quick Start
 
-Frontend:
+Frontend (set `REACT_APP_API_URL` to the backend URL reachable from the container):
 ```bash
-docker run -p 8242:8242 apache/hamilton-ui-frontend:latest
+docker run -p 8242:8242 -e REACT_APP_API_URL="${REACT_APP_API_URL:?Set the backend URL}" \
+  apache/hamilton-ui-frontend:latest
 ```
 
 Backend (requires PostgreSQL):
@@ -254,13 +251,13 @@ docker run -p 8241:8241 \
 Apache License 2.0 - See [LICENSE](https://github.com/apache/hamilton/blob/main/LICENSE)
 ```
 
-### Automated Builds
+### Publishing approved images
 
-Consider setting up Docker Hub automated builds:
-
-1. Link GitHub repository to Docker Hub
-2. Configure build rules for tags matching `v*`
-3. Ensure builds use Apache namespace and proper tagging
+After the UI release is promoted, dispatch the **Publish images from a signed
+Hamilton UI release** workflow on main with the approved version. It verifies
+the signatures and SHA512 checksums of the files in ASF release SVN, then uses
+the extracted UI source as the Docker build context. The workflow publishes
+only versioned images. It does not update the latest tag.
 
 ## Release Checklist
 
@@ -272,21 +269,13 @@ Before creating an official release:
 - [ ] Verify all tests pass
 - [ ] Create release candidate: `./buildx_and_push.sh --version X.Y.Z --type rc --rc-number 1`
 - [ ] Send RC to dev@hamilton.apache.org for voting
-- [ ] Wait for PMC approval (72 hours minimum, 3 +1 votes from PMC members)
-- [ ] Build official release: `./buildx_and_push.sh --version X.Y.Z --type release --tag-latest`
+- [ ] Complete the PPMC and IPMC votes and promote the signed UI release to SVN
+- [ ] Dispatch **Publish images from a signed Hamilton UI release** on `main` with that version
 - [ ] Verify images on Docker Hub
 - [ ] Announce release on dev@hamilton.apache.org
 - [ ] Update documentation with new version
 
 ## Common Issues
-
-### "Has this release been approved by the Apache Hamilton PMC?"
-
-This prompt appears when using `--tag-latest`. Only type `yes` if:
-1. A vote thread was sent to dev@hamilton.apache.org
-2. At least 72 hours have passed
-3. At least 3 PMC members voted +1
-4. No -1 (veto) votes
 
 ### "Error: Docker Buildx is not installed"
 

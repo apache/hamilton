@@ -62,7 +62,7 @@ The core `apache-hamilton` package must be released first. The other four packag
 | Script | Purpose |
 |---|---|
 | `scripts/apache_release_helper.py` | Build artifacts, sign, tag, upload RC to SVN, generate vote email |
-| `scripts/promote_rc.sh` | Move a voted RC from SVN dev to SVN release |
+| `scripts/promote_rc.sh` | Copy the voted SVN revision from dev to release |
 | `scripts/tag_release.sh` | Create the final (non-RC) `-incubating` release tag on the merge commit |
 | `scripts/verify_apache_artifacts.py` | Verify GPG signatures, checksums, and license headers |
 | `scripts/verification-script.sh` | End-to-end RC validation (download, verify, build, test, examples) |
@@ -146,6 +146,9 @@ This requires `--sign`, an Apache ID and either the matching tag or `--tag`.
 python scripts/apache_release_helper.py --package "$PACKAGE_KEY" "$VERSION" "$RC" "$APACHE_ID" --sign --tag --upload
 ```
 
+Keep the SVN revision printed by the helper in both vote emails. Use the
+`svn export` command in the email to get that exact snapshot for verification.
+
 ### After the Vote Passes
 
 Once the vote passes, follow these steps to finalize the release.
@@ -170,20 +173,24 @@ export TAG="${PACKAGE}-v${VERSION}-incubating-RC${RC}"
 #### 1. Promote RC artifacts to the release SVN
 
 ```bash
+# Copy the numeric SVN revision from both votes.
+read -r -p "Approved SVN revision: " SVN_REVISION
 # Dry run first to verify
-scripts/promote_rc.sh --dry-run ${PACKAGE} ${VERSION} ${RC}
+scripts/promote_rc.sh --dry-run ${PACKAGE} ${VERSION} ${RC} --revision "$SVN_REVISION"
 
 # Then promote for real
-scripts/promote_rc.sh ${PACKAGE} ${VERSION} ${RC}
+scripts/promote_rc.sh ${PACKAGE} ${VERSION} ${RC} --revision "$SVN_REVISION"
 ```
 
 #### 2. Upload to PyPI
 
-For a package other than `hamilton`, the release script wrote its artifacts to `dist/` under the package's own directory (its `working_dir` in `scripts/apache_release_helper.py`): run this from there, then go back to the repository root, where every other step runs.
+Use the verified export from promotion. If local finalization fails after the
+SVN copy, recover the files and receipt from the printed paths before uploading.
 
 ```bash
+APPROVED="release-dist/$PACKAGE/$VERSION"
 PACKAGE_UNDERSCORE=$(echo ${PACKAGE} | tr '-' '_')
-twine upload dist/${PACKAGE_UNDERSCORE}-${VERSION}-py3-none-any.whl dist/${PACKAGE_UNDERSCORE}-${VERSION}.tar.gz
+twine upload "$APPROVED/$PACKAGE_UNDERSCORE-$VERSION-py3-none-any.whl" "$APPROVED/$PACKAGE_UNDERSCORE-$VERSION.tar.gz"
 ```
 
 #### 3. Build and upload the redirect package

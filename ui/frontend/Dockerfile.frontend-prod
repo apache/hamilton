@@ -24,7 +24,11 @@
 # the code, it does indicate that the project has yet to be fully endorsed by
 # the ASF.
 
-FROM node:20 AS build-stage
+FROM node:24 AS build-stage
+
+# The frontend attribution check runs during the image build.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
 
 # Set working directory
 WORKDIR /usr/src/app
@@ -33,13 +37,12 @@ WORKDIR /usr/src/app
 ARG REACT_APP_AUTH_MODE
 ARG REACT_APP_USE_POSTHOG
 ARG REACT_APP_API_URL
-ARG NGINX_PORT=8242
 
 # Install app dependencies by copying package.json and package-lock.json
 COPY package.json package-lock.json ./
 
 # Install dependencies
-RUN npm install
+RUN npm ci
 
 # Copy the rest of the frontend directory
 COPY . .
@@ -51,12 +54,12 @@ ENV REACT_APP_API_URL=${REACT_APP_API_URL}
 ENV NODE_OPTIONS="--max-old-space-size=8192"
 ENV REACT_APP_HAMILTON_SUB_PATH=${REACT_APP_HAMILTON_SUB_PATH}
 
-RUN npm run build
+RUN npm run build && npm run licenses
 
 FROM nginx:stable-alpine AS production-stage
 
 # Build Args to pass through to production-stage
-ARG NGINX_PORT
+ARG NGINX_PORT=8242
 
 ENV NGINX_PORT=${NGINX_PORT}
 
