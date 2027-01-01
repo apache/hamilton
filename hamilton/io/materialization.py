@@ -269,6 +269,7 @@ class MaterializerFactory:
                 typ=self.result_builder.output_type(),
                 doc_string=f"Builds the result for {self.id} materializer",
                 callabl=join_function,
+                tags={"hamilton.materializer": self.id},
                 input_types={dep.name: dep.type for dep in node_dependencies},
                 originating_functions=(
                     None if self.result_builder is None else [self.result_builder.build_result]
@@ -277,12 +278,11 @@ class MaterializerFactory:
             out.append(join_node)
             save_dep = join_node
 
-        out.append(
-            # We can reuse the functionality in the save_to decorator
-            SaveToDecorator(self.savers, self.id, **self.data_saver_kwargs).create_saver_node(
-                save_dep, {}, save_dep.callable
-            )
+        saver = SaveToDecorator(self.savers, self.id, **self.data_saver_kwargs).create_saver_node(
+            save_dep, {}, save_dep.callable
         )
+        saver.add_tag("hamilton.materializer.data", save_dep.name)
+        out.append(saver)
         return out
 
 

@@ -512,8 +512,9 @@ def test_cache_raise_if_setting_twice(tmp_path):
 
 
 def test_validate_execution_happy():
-    dr = Builder().with_modules(tests.resources.very_simple_dag).build()
-    dr.validate_execution(["b"], inputs={"a": 1})
+    module = tests.resources.very_simple_dag
+    dr = Builder().with_modules(module).build()
+    dr.validate_execution(["b", module.b, Variable.from_node(dr.graph.nodes["b"])], inputs={"a": 1})
 
 
 def test_validate_execution_sad():
