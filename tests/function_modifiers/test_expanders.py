@@ -437,6 +437,7 @@ def test_extract_fields_valid_annotations_for_inferred_types(return_type_str, fi
         ("dict", (["A", "B"])),
         ("dict", (["A"])),
         ("dict", (["A", "B", "C"])),
+        ("typing.Mapping[str, int]", {"A": int}),
         ("typing.Dict", ("A", "B")),
         ("typing.Dict", (["A", "B"])),
     ],
