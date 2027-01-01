@@ -340,6 +340,7 @@ def test_bound_values_are_hashed_once_per_execution(hook: CacheAdapter, node_a: 
                     node_callable=node_callable,
                 )
             assert hash_version.call_count == execution
+            hook.run_after_graph_execution()  # closes the cache
 
 
 def test_hash_node_version_does_not_depend_on_set_order():
@@ -354,3 +355,16 @@ def test_hash_node_version_does_not_depend_on_set_order():
         for columns in (first, second)
     }
     assert len(versions) == 1
+
+
+def test_optional_inputs_with_the_same_value_have_their_own_results(tmp_path: pathlib.Path):
+    module = ad_hoc_utils.create_module(
+        "def a(x: int, p: int = 1, q: int = 2) -> int:\n    return x + 10 * p + 100 * q\n"
+    )
+
+    def execute(**inputs: int) -> int:
+        adapter = CacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        return dr.execute(["a"], inputs={"x": 1, **inputs})["a"]
+
+    assert [execute(p=5), execute(q=5)] == [251, 511]

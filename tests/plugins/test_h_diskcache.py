@@ -76,7 +76,7 @@ def test_set_result(hook: h_diskcache.DiskCacheAdapter, node_a: node.Node):
     """Hook sets value and assert value in cache"""
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
-    cache_key = (node_a.name, node_hash, *node_kwargs.values())
+    cache_key = (node_a.name, node_hash, *node_kwargs.items())
     result = 2
 
     hook.cache_vars = [node_a.name]
@@ -97,7 +97,7 @@ def test_get_result(hook: h_diskcache.DiskCacheAdapter, node_a: node.Node):
     node_hash = graph_types.hash_source_code(node_a.callable, strip=True)
     node_kwargs = dict(external_input=7)
     result = 2
-    cache_key = (node_a.name, node_hash, *node_kwargs.values())
+    cache_key = (node_a.name, node_hash, *node_kwargs.items())
 
     hook.cache_vars = [node_a.name]
     # run_after_node_execution() would set cache
@@ -271,8 +271,8 @@ def test_eviction_keeps_running_version_after_source_edit(hook: h_diskcache.Disk
 
     h_diskcache.evict_all_except_driver(dr)
 
-    assert hook.cache.get(("a", running_hash, 1)) == 2
-    assert hook.cache.get(("a", running_hash, 2)) == 3
+    assert hook.cache.get(("a", running_hash, ("x", 1))) == 2
+    assert hook.cache.get(("a", running_hash, ("x", 2))) == 3
     assert hook.cache[h_diskcache.DiskCacheAdapter.nodes_history_key] == {"a": [running_hash]}
 
 
@@ -394,3 +394,17 @@ def test_bound_values_are_hashed_once_per_execution(
                     node_callable=node_callable,
                 )
             assert hash_version.call_count == execution
+            hook.run_after_graph_execution()  # closes the cache
+
+
+def test_optional_inputs_with_the_same_value_have_their_own_results(tmp_path: pathlib.Path):
+    module = ad_hoc_utils.create_module(
+        "def a(x: int, p: int = 1, q: int = 2) -> int:\n    return x + 10 * p + 100 * q\n"
+    )
+
+    def execute(**inputs: int) -> int:
+        adapter = h_diskcache.DiskCacheAdapter(cache_path=str(tmp_path / "cache"))
+        dr = driver.Builder().with_modules(module).with_adapters(adapter).build()
+        return dr.execute(["a"], inputs={"x": 1, **inputs})["a"]
+
+    assert [execute(p=5), execute(q=5)] == [251, 511]

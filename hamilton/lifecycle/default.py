@@ -540,8 +540,9 @@ class CacheAdapter(NodeExecutionHook, NodeExecutionMethod, GraphExecutionHook):
         digest = hashlib.sha256()
         digest.update(node_hash.encode())
 
-        for ins in node_inputs.values():
-            digest.update(pickle.dumps(ins))
+        for name, value in node_inputs.items():
+            digest.update(name.encode())
+            digest.update(pickle.dumps(value))
 
         return digest.hexdigest()
 

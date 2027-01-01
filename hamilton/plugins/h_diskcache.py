@@ -152,7 +152,7 @@ class DiskCacheAdapter(
         )
         node_hash = get_node_version(self._bound_versions, node_name, node_hash, node_callable)
         self.used_nodes_hash[node_name] = node_hash
-        cache_key = (node_name, node_hash, *node_kwargs.values())
+        cache_key = (node_name, node_hash, *node_kwargs.items())
 
         from_cache = self.cache.get(key=cache_key, default=None)
         if from_cache is not None:
@@ -176,7 +176,7 @@ class DiskCacheAdapter(
             return
 
         node_hash = self.used_nodes_hash[node_name]
-        cache_key = (node_name, node_hash, *node_kwargs.values())
+        cache_key = (node_name, node_hash, *node_kwargs.items())
         cache_tag = f"{node_name}.{node_hash}"
         # only adds if key doesn't exist
         self.cache.add(key=cache_key, value=result, tag=cache_tag)
