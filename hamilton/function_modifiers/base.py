@@ -500,7 +500,14 @@ class NodeTransformer(SubDAGModifier):
         :return: A collection of nodes that are not in the set of nodes to transform but are in the
         subdag
         """
-        return [node_ for node_ in all_nodes if node_ not in nodes_to_transform]
+        # `select_nodes` returns the original objects, so most lookups end at the identity check.
+        # A set of nodes would need them to be hashable, which custom subclasses may not be.
+        ids_to_transform = {id(node_) for node_ in nodes_to_transform}
+        return [
+            node_
+            for node_ in all_nodes
+            if id(node_) not in ids_to_transform and node_ not in nodes_to_transform
+        ]
 
     def transform_targets(
         self, targets: Collection[node.Node], config: dict[str, Any], fn: Callable
