@@ -114,6 +114,16 @@ def test_types_match(param_type, required_type, expected):
     assert actual == expected
 
 
+def test_parallelizable_list_expands_exactly_one_level():
+    batches = htypes.ParallelizableList[list[str]]
+
+    assert htypes.is_parallelizable_type(batches)
+    assert not htypes.is_parallelizable_type(list[str])
+    assert htypes.types_match(list[str], batches)
+    assert not htypes.types_match(str, batches)
+    assert not htypes.types_match(list[list[str]], batches)
+
+
 @pytest.mark.parametrize(
     "type_",
     [

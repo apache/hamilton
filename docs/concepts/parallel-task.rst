@@ -117,6 +117,35 @@ Note that we currently have the following caveats:
 2. Serialization for `Multiprocessing` is suboptimal -- we currently use the default `pickle` serializer, which breaks with certain cases. Ray, Dask, etc... all work well, and we plan to add support for joblib + cloudpickle serialization.
 3. `Collect[]` input types are limited to one per function -- this is another caveat that we intend to get rid of, but for now you'll want to concat/put into one function before collecting.
 
+Indexing a parallelizable list
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Use ``ParallelizableList[T]`` when a function always returns a list and you also
+call it directly. A type checker sees ``list[T]``, so it knows the type of each
+element when you index the result. For generators and other iterables, keep
+using ``Parallelizable[T]``.
+
+.. literalinclude:: ../../tests/resources/dynamic_parallelism/parallel_list.py
+   :language: python
+   :start-at: from hamilton.htypes import
+   :end-before: if TYPE_CHECKING:
+
+In a direct call, ``words()[0]`` has type ``str`` and value ``"hello"``. With dynamic
+execution enabled, Hamilton passes each word to ``uppercase`` separately and
+``greeting`` returns ``"HELLO WORLD"``.
+
+At runtime, ``ParallelizableList`` is an alias for ``Parallelizable``. Use it only
+as a return annotation. Use ``list`` to construct a list or check its type with
+``isinstance``.
+
+If mypy skips the installed Hamilton package, add this section to ``mypy.ini``
+to read the annotations in ``hamilton.htypes``:
+
+.. code-block:: ini
+
+    [mypy-hamilton.htypes]
+    follow_untyped_imports = True
+
 Known Caveats
 =============
 If you're familiar with multi-processing then these caveats will be familiar to you. If not, then you should be aware of the following:
