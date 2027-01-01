@@ -72,6 +72,7 @@ def test_lightgbm_file_reader(
     fitted_lightgbm.save_model(filename=model_path)
     reader = LightGBMFileReader(path=model_path)
 
+    assert LightGBMFileReader.applies_to(type(fitted_lightgbm))
     model, metadata = reader.load_data(type(fitted_lightgbm))
 
     if isinstance(model, lightgbm.Booster):
@@ -91,6 +92,12 @@ def test_lightgbm_model_is_loaded_as_a_booster(tmp_path: pathlib.Path) -> None:
     np.testing.assert_allclose(booster.predict([[0], [1]]), fitted.predict([[0], [1]]))
 
 
-def test_lightgbm_file_reader_rejects_lgbm_model() -> None:
+@pytest.mark.parametrize("type_", [lightgbm.LGBMModel, lightgbm.LGBMRegressor])
+def test_lightgbm_file_reader_rejects_lgbm_model(type_: type, tmp_path: pathlib.Path) -> None:
+    model_path = tmp_path / "model.lgbm"
+    LightGBMFileWriter(path=model_path).save_data(fitted_lightgbm_model())
+
     # the loaded model would not be fitted
-    assert not LightGBMFileReader.applies_to(lightgbm.LGBMModel)
+    assert not LightGBMFileReader.applies_to(type_)
+    with pytest.raises(TypeError, match="Load it as a lightgbm.Booster"):
+        LightGBMFileReader(path=model_path).load_data(type_)

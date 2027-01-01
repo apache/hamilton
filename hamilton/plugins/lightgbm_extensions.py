@@ -81,6 +81,11 @@ class LightGBMFileReader(DataLoader):
     def load_data(
         self, type_: type
     ) -> tuple[lightgbm.Booster | lightgbm.CVBooster, dict[str, Any]]:
+        if issubclass(type_, lightgbm.LGBMModel):
+            raise TypeError(
+                f"LightGBM can't build a fitted {type_.__name__} from a file. "
+                "Load it as a lightgbm.Booster instead."
+            )
         model = type_(model_file=self.path)
         metadata = utils.get_file_metadata(self.path)
         return model, metadata
