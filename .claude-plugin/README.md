@@ -46,9 +46,10 @@ This is a [Claude Code plugin](https://code.claude.com/docs/en/plugins.md) that 
 /plugin install hamilton --scope user
 ```
 
-Or in one command:
+Or run the same two steps from your terminal:
 ```bash
-claude plugin install hamilton@apache/hamilton --scope user
+claude plugin marketplace add apache/hamilton
+claude plugin install hamilton@apache-hamilton --scope user
 ```
 
 **Installation scopes:**
@@ -56,20 +57,13 @@ claude plugin install hamilton@apache/hamilton --scope user
 - `--scope project` - Only in current project
 - `--scope local` - Testing/development only
 
-### Option 2: For Apache Hamilton Contributors
+### Option 2: Load from a Cloned Repo (Contributors)
 
-If you've cloned the Apache Hamilton repository, the plugin is already available at `.claude-plugin/` and will be automatically discovered by Claude Code. No installation needed!
-
-### Option 3: Manual Installation from Cloned Repo
-
-Install the plugin from your local clone:
+If you've cloned the Apache Hamilton repository, load the plugin from your clone:
 
 ```bash
-# From within the Hamilton repo directory
-claude plugin install ./.claude-plugin --scope user
-
-# Or copy the plugin directory
-cp -r .claude-plugin ~/.claude/plugins/hamilton
+# From within the Hamilton repo directory (applies to that session only)
+claude --plugin-dir ./.claude-plugin
 ```
 
 ## Usage
@@ -173,16 +167,15 @@ These tools are automatically permitted when the skill is active, streamlining t
 
 ### Reference Materials
 
-The skill includes additional reference files:
+The [skills](skills/) include code examples for the following patterns:
 
-- **[examples.md](skills/hamilton/examples.md)** - Comprehensive code examples for common patterns
-  - Basic DAG creation
-  - Advanced function modifiers
-  - LLM & RAG workflows
-  - Feature engineering patterns
-  - Data quality validation
-  - Parallel execution
-  - Integration patterns (Airflow, FastAPI, Streamlit)
+- Basic DAG creation
+- Advanced function modifiers
+- LLM & RAG workflows
+- Feature engineering patterns
+- Data quality validation
+- Parallel execution
+- Integration patterns (Airflow, FastAPI, Streamlit)
 
 ## Requirements
 
@@ -212,7 +205,7 @@ Even better - submit a pull request!
 4. **Submit a PR**: Include a clear description of your improvements
 
 **Types of contributions we love:**
-- 📚 Add new examples to `examples.md`
+- 📚 Add examples to the relevant skill's `SKILL.md`
 - 📝 Improve instructions in `SKILL.md`
 - 🐛 Fix bugs or inaccuracies
 - ✨ Add support for new Apache Hamilton features

@@ -46,10 +46,10 @@ First, install Claude Code:
 
 ```bash
 # Install Claude Code CLI
-curl -fsSL https://cli.claude.ai/install.sh | sh
+curl -fsSL https://claude.ai/install.sh | bash
 ```
 
-For more installation options, see the [Claude Code documentation](https://code.claude.com/docs/en/install.html).
+For more installation options, see the [Claude Code documentation](https://code.claude.com/docs/en/setup).
 
 ### Install the Hamilton Plugin
 
@@ -63,9 +63,10 @@ Once Claude Code is installed, you can add the Hamilton plugin:
 /plugin install hamilton --scope user
 ```
 
-Or combine into a single command:
+Or run the same two steps from your terminal:
 ```bash
-claude plugin install hamilton@apache/hamilton --scope user
+claude plugin marketplace add apache/hamilton
+claude plugin install hamilton@apache-hamilton --scope user
 ```
 
 **Installation scopes:**
@@ -75,7 +76,11 @@ claude plugin install hamilton@apache/hamilton --scope user
 
 ### For Contributors
 
-If you've cloned the Hamilton repository, the skill is already available in `.claude/plugins/hamilton/skills/hamilton/` and will be automatically discovered by Claude Code when you work in the repo. No installation needed!
+If you've cloned the Hamilton repository, the skills are in `.claude-plugin/skills/`. To load them from your clone for a session, start Claude Code from the repository root with:
+
+```bash
+claude --plugin-dir ./.claude-plugin
+```
 
 ## Usage
 
@@ -305,19 +310,22 @@ The plugin has deep knowledge of Hamilton:
 The plugin is organized as follows:
 
 ```
-.claude/plugins/hamilton/
-├── .claude-plugin/
-│   ├── plugin.json           # Plugin manifest
-│   └── marketplace.json      # Marketplace configuration
+.claude-plugin/
+├── plugin.json               # Plugin manifest
+├── marketplace.json          # Marketplace configuration
 ├── skills/
-│   └── hamilton/
-│       ├── SKILL.md          # Main skill instructions
-│       ├── examples.md       # Code examples and patterns
-│       └── README.md         # Skill documentation
+│   ├── core/SKILL.md
+│   ├── hamilton-dev-workflow/SKILL.md
+│   ├── integrations/SKILL.md
+│   ├── llm/SKILL.md
+│   ├── mcp/SKILL.md
+│   ├── observability/SKILL.md
+│   └── scale/SKILL.md
+├── CHANGELOG.md
 └── README.md                 # Plugin documentation
 ```
 
-For contributors, the skill exists in `.claude/plugins/hamilton/skills/hamilton/` for immediate use.
+For contributors, the skills are in `.claude-plugin/skills/`.
 
 ## Contributing
 
@@ -334,12 +342,12 @@ Please [file an issue](https://github.com/apache/hamilton/issues/new) with:
 ### Submit Pull Requests
 
 1. Fork the repository: https://github.com/apache/hamilton
-2. Make changes in `.claude/plugins/hamilton/skills/hamilton/`
+2. Make changes in `.claude-plugin/skills/`
 3. Test thoroughly with various scenarios
 4. Submit a PR with a clear description
 
 **Contribution ideas:**
-- 📚 Add new examples to `examples.md`
+- 📚 Add examples to the relevant skill's `SKILL.md`
 - 📝 Improve instructions in `SKILL.md`
 - 🐛 Fix bugs or inaccuracies
 - ✨ Add support for new Hamilton features
@@ -365,7 +373,7 @@ claude plugin list
 
 # Reinstall if needed
 claude plugin uninstall hamilton
-claude plugin install hamilton@apache/hamilton --scope user
+claude plugin install hamilton@apache-hamilton --scope user
 ```
 
 ### Skill Not Activating
