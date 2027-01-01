@@ -838,6 +838,16 @@ def _validate_extract_fields(fields: dict):
             )
 
 
+def _extract_field(node_name: str, field: str, /, **kwargs) -> Any:
+    result = kwargs[node_name]
+    if field not in result:
+        raise base.InvalidDecoratorException(
+            f"No such field: {field} produced by {node_name}. "
+            f"It only produced {list(result.keys())}"
+        )
+    return result[field]
+
+
 class extract_fields(base.SingleNodeNodeTransformer):
     """Extracts fields from a dictionary of output."""
 
@@ -879,63 +889,39 @@ class extract_fields(base.SingleNodeNodeTransformer):
         self.output_type = typing.get_type_hints(fn).get("return")
         self.resolved_fields = _determine_fields_to_extract(self.fields, self.output_type)
 
+    def _fill_missing_fields(self, result: dict) -> dict:
+        for field in self.resolved_fields:
+            if field not in result:
+                result[field] = self.fill_with
+        return result
+
+    def _generate_dict(self, fn: Callable, /, *args, **kwargs) -> dict:
+        return self._fill_missing_fields(fn(*args, **kwargs))
+
+    async def _generate_dict_async(self, fn: Callable, /, *args, **kwargs) -> dict:
+        return self._fill_missing_fields(await fn(*args, **kwargs))
+
     def transform_node(
         self, node_: node.Node, config: dict[str, Any], fn: Callable
     ) -> Collection[node.Node]:
-        """For each field to extract, output a node that extracts that field. Also, output the original TypedDict
-        generator.
-
-        :param node_:
-        :param config:
-        :param fn: Function to extract columns from. Must output a dataframe.
-        :return: A collection of nodes --
-                one for the original dataframe generator, and another for each column to extract.
-        """
+        """Return the dictionary producer and a node for each requested field."""
         fn = node_.callable
-        base_doc = node_.documentation
+        if self.fill_with is not None:
+            generator = (
+                self._generate_dict_async
+                if inspect.iscoroutinefunction(fn)
+                else self._generate_dict
+            )
+            fn = functools.partial(generator, fn)
 
-        # if fn is async
-        if inspect.iscoroutinefunction(fn):
-
-            async def dict_generator(*args, **kwargs):  # type: ignore
-                dict_generated = await fn(*args, **kwargs)
-                if self.fill_with is not None:
-                    for field in self.resolved_fields:
-                        if field not in dict_generated:
-                            dict_generated[field] = self.fill_with
-                return dict_generated
-
-        else:
-
-            def dict_generator(*args, **kwargs):  # type: ignore
-                dict_generated = fn(*args, **kwargs)
-                if self.fill_with is not None:
-                    for field in self.resolved_fields:
-                        if field not in dict_generated:
-                            dict_generated[field] = self.fill_with
-                return dict_generated
-
-        output_nodes = [node_.copy_with(callabl=dict_generator)]
-
+        output_nodes = [node_.copy_with(callabl=fn)]
         for field, field_type in self.resolved_fields.items():
-            doc_string = base_doc  # default doc string of base function.
-
-            # This extractor is constructed to avoid closure issues.
-            def extractor_fn(field_to_extract: str = field, **kwargs) -> field_type:  # type: ignore
-                dt = kwargs[node_.name]
-                if field_to_extract not in dt:
-                    raise base.InvalidDecoratorException(
-                        f"No such field: {field_to_extract} produced by {node_.name}. "
-                        f"It only produced {list(dt.keys())}"
-                    )
-                return kwargs[node_.name][field_to_extract]
-
             output_nodes.append(
                 node.Node(
                     field,
                     field_type,
-                    doc_string,
-                    extractor_fn,
+                    node_.documentation,
+                    functools.partial(_extract_field, node_.name, field),
                     input_types={node_.name: self.output_type},
                     tags=node_.tags.copy(),
                 )

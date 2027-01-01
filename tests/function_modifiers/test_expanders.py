@@ -16,6 +16,8 @@
 # under the License.
 
 import asyncio
+import inspect
+import pickle
 import sys
 from typing import Any, TypedDict
 
@@ -681,6 +683,53 @@ def test_extract_fields_transform_on_typed_dict_with_inferred_types():
     assert nodes[2].type == str
     assert nodes[2].documentation == "dummy doc"
     assert nodes[2].input_types == {dummy_dict.__name__: (MyDict, DependencyType.REQUIRED)}
+
+
+def _field_values(offset: int, fn: int) -> dict:
+    return {"first": fn, "second": fn + offset}
+
+
+async def _async_field_values(offset: int, fn: int) -> dict:
+    return _field_values(offset, fn)
+
+
+@pytest.mark.parametrize("producer", [_field_values, _async_field_values])
+@pytest.mark.parametrize("fill_with", [None, 0])
+def test_extract_fields_pickle(producer, fill_with):
+    fields = {"first": int, "second": int, "missing": int}
+    modifier = function_modifiers.extract_fields(fields, fill_with=fill_with)
+    modifier.validate(producer)
+    nodes = modifier.transform_node(node.Node.from_fn(producer), {}, producer)
+    original, first, second, missing = pickle.loads(pickle.dumps(nodes))
+
+    assert first.tags == second.tags == missing.tags == original.tags
+    assert inspect.iscoroutinefunction(original.callable) == inspect.iscoroutinefunction(producer)
+    result = original(1, fn=3)
+    if inspect.iscoroutinefunction(producer):
+        result = asyncio.run(result)
+    inputs = {original.name: result}
+    assert first(**inputs) == 3
+    assert second(**inputs) == 4
+    if fill_with is None:
+        with pytest.raises(base.InvalidDecoratorException, match="No such field: missing"):
+            missing(**inputs)
+    else:
+        assert result["missing"] == missing(**inputs) == 0
+
+
+def test_extract_fields_fills_only_missing_inferred_fields():
+    class Output(TypedDict, total=False):
+        present: int
+        missing: int
+
+    @function_modifiers.extract_fields(fill_with=-1)
+    def field() -> Output:
+        return {"present": 0}
+
+    original, present, missing = base.resolve_nodes(field, {})
+    result = original()
+    assert present(field=result) == 0
+    assert missing(field=result) == -1
 
 
 def test_extract_fields_transform_using_fill_with():
