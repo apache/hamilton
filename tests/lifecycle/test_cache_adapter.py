@@ -16,8 +16,11 @@
 # under the License.
 
 import functools
+import os
 import pathlib
 import shelve
+import subprocess
+import sys
 import threading
 from unittest import mock
 
@@ -355,6 +358,48 @@ def test_hash_node_version_does_not_depend_on_set_order():
         for columns in (first, second)
     }
     assert len(versions) == 1
+
+
+def test_hash_node_version_is_the_same_in_every_process():
+    """The order of a set of strings depends on `PYTHONHASHSEED`"""
+    script = """
+import functools
+from hamilton.lifecycle.default import hash_node_version
+
+NAMES = {str(i) for i in range(30)}
+
+class WithDict:
+    def __init__(self, names):
+        self.names = names
+        self.itself = self
+
+class WithSlots:
+    __slots__ = ("nested",)
+    def __init__(self, names):
+        self.nested = [WithDict(names)]
+
+class SetSubclass(set):
+    pass
+
+def wrapper(value):
+    return value
+
+for make in (WithDict, WithSlots, SetSubclass, lambda names: {frozenset(names), "a"}):
+    for names in (NAMES, NAMES | {"other"}):
+        print(hash_node_version("hash", functools.partial(wrapper, value=make(names))))
+"""
+    outputs = [
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        for seed in ("1", "777")
+    ]
+    assert outputs[0] == outputs[1]
+    assert len(set(outputs[0])) == 8  # a changed set is still noticed
 
 
 def test_optional_inputs_with_the_same_value_have_their_own_results(tmp_path: pathlib.Path):

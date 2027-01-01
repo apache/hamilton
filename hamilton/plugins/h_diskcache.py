@@ -31,6 +31,11 @@ def _bytes_to_mb(kb: int) -> float:
     return kb / (1024**2)
 
 
+def _create_tag(node_name: str, node_hash: str) -> str:
+    """Differs from the former tag `name.hash`, whose results have a key without the node name."""
+    return f"{node_name}:{node_hash}"
+
+
 def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache) -> int:
     """Evicts all nodes and node version except those passed.
     Remaining nodes may have multiple entries for different input values
@@ -61,9 +66,13 @@ def evict_all_except(nodes_to_keep: dict[str, node.Node], cache: diskcache.Cache
             if hash_to_keep in hashes_to_evict:
                 hashes_to_evict.remove(hash_to_keep)
                 new_nodes_history[node_name] = [hash_to_keep]
+                # results stored before the key had the node name can't be read anymore
+                if cache.evict(tag=f"{node_name}.{hash_to_keep}"):
+                    eviction_counter += 1
 
         for hash_to_evict in hashes_to_evict:
             cache.evict(tag=f"{node_name}.{hash_to_evict}")
+            cache.evict(tag=_create_tag(node_name, hash_to_evict))
             eviction_counter += 1
 
     cache.set(key=DiskCacheAdapter.nodes_history_key, value=new_nodes_history)
@@ -177,7 +186,7 @@ class DiskCacheAdapter(
 
         node_hash = self.used_nodes_hash[node_name]
         cache_key = (node_name, node_hash, *node_kwargs.items())
-        cache_tag = f"{node_name}.{node_hash}"
+        cache_tag = _create_tag(node_name, node_hash)
         # only adds if key doesn't exist
         self.cache.add(key=cache_key, value=result, tag=cache_tag)
 

@@ -17,8 +17,9 @@
 
 """A selection of default lifeycle hooks/methods that come with Hamilton. These carry no additional requirements"""
 
-import dataclasses
+import copyreg
 import hashlib
+import io
 import logging
 import pdb
 import pickle
@@ -30,6 +31,7 @@ import time
 import warnings
 from collections.abc import Callable
 from functools import partial
+from types import FunctionType
 from typing import Any, Union
 
 from hamilton import graph_types, htypes
@@ -361,16 +363,41 @@ def _get_bound_arguments(fn: Any) -> list[tuple[str, Any]]:
     return bound_arguments
 
 
+class _StablePickler(pickle.Pickler):
+    """Pickles the sets in an object as sorted lists, because their order differs between processes.
+    The result can't be unpickled."""
+
+    def reducer_override(self, obj: Any) -> Any:
+        if isinstance(obj, FunctionType):
+            return NotImplemented  # pickled by name
+        if isinstance(obj, type):
+            if obj.__module__ == "builtins":
+                return NotImplemented
+            return str, (f"{obj.__module__}.{obj.__qualname__}",)
+        reduce = copyreg.dispatch_table.get(type(obj))
+        reduced = reduce(obj) if reduce else obj.__reduce_ex__(pickle.DEFAULT_PROTOCOL)
+        if isinstance(reduced, str):  # the name of a global object
+            return NotImplemented
+        function, args, state, items, pairs = (*reduced, None, None, None)[:5]
+        parts = [function, args, state, list(items or ()), list(pairs or ())]
+        # the parts are the state of an empty list, so that an object can refer to itself
+        return list, (), _sort_sets(parts)
+
+
+def _stable_pickle(value: Any) -> bytes:
+    buffer = io.BytesIO()
+    _StablePickler(buffer).dump(_sort_sets(value))
+    return buffer.getvalue()
+
+
 def _sort_sets(value: Any) -> Any:
-    """Replaces sets by sorted lists, because their order can differ between processes."""
+    """Replaces the sets in builtin containers by sorted lists."""
     if isinstance(value, set | frozenset):
-        return type(value).__name__, sorted(value, key=repr)
-    if isinstance(value, list | tuple):
+        return type(value).__name__, sorted(_stable_pickle(item) for item in value)
+    if type(value) in (list, tuple):
         return type(value).__name__, [_sort_sets(item) for item in value]
-    if isinstance(value, dict):
-        return type(value).__name__, [(key, _sort_sets(item)) for key, item in value.items()]
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return type(value).__name__, _sort_sets(vars(value))
+    if type(value) is dict:
+        return "dict", [(_sort_sets(key), _sort_sets(item)) for key, item in value.items()]
     return value
 
 
@@ -389,7 +416,7 @@ def hash_node_version(source_hash: str, node_callable: Any) -> str:
     for name, value in bound_arguments:
         digest.update(name.encode())
         try:
-            digest.update(pickle.dumps(_sort_sets(value)))
+            digest.update(_stable_pickle(value))
         except Exception:  # pickling can raise anything; changes to this value go unnoticed
             digest.update(type(value).__qualname__.encode())
     return digest.hexdigest()
