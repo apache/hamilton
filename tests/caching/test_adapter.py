@@ -414,3 +414,53 @@ def test_unhashable_result_versions_are_portable_and_unique(cache_adapter, resul
         assert not any(character in version for character in '<>:"/\\|?*')
         cache_adapter.result_store.set(version, result)
         assert type(cache_adapter.result_store.get(version)) is type(result)
+
+
+def test_get_cache_key_logs_miss_and_hit_for_standard_node(cache_adapter):
+    run_id = cache_adapter.last_run_id
+
+    assert cache_adapter.get_cache_key(run_id=run_id, node_name="foo") is None
+    cache_adapter._set_cache_key(run_id=run_id, node_name="foo", cache_key="foo-key")
+    assert cache_adapter.get_cache_key(run_id=run_id, node_name="foo") == "foo-key"
+
+    events = [
+        event
+        for event in cache_adapter.logs(run_id, level="debug")["foo"]
+        if event.event_type == CachingEventType.GET_CACHE_KEY
+    ]
+    assert [(event.msg, event.value) for event in events] == [
+        ("miss", None),
+        ("hit", "foo-key"),
+    ]
+
+
+def test_get_cache_key_logs_miss_and_hit_for_mapped_node(mapped_cache_adapter):
+    adapter = mapped_cache_adapter
+    run_id = adapter.last_run_id
+    first_task, second_task = TASK_IDS
+
+    assert adapter.get_cache_key(run_id=run_id, node_name=MAPPED_NODE, task_id=first_task) is None
+    adapter._set_cache_key(
+        run_id=run_id, node_name=MAPPED_NODE, task_id=first_task, cache_key="key-0"
+    )
+    assert (
+        adapter.get_cache_key(run_id=run_id, node_name=MAPPED_NODE, task_id=first_task) == "key-0"
+    )
+    assert adapter.get_cache_key(run_id=run_id, node_name=MAPPED_NODE, task_id=second_task) is None
+
+    debug_logs = adapter.logs(run_id, level="debug")
+    first_events = [
+        event
+        for event in debug_logs[(MAPPED_NODE, first_task)]
+        if event.event_type == CachingEventType.GET_CACHE_KEY
+    ]
+    second_events = [
+        event
+        for event in debug_logs[(MAPPED_NODE, second_task)]
+        if event.event_type == CachingEventType.GET_CACHE_KEY
+    ]
+    assert [(event.msg, event.value) for event in first_events] == [
+        ("miss", None),
+        ("hit", "key-0"),
+    ]
+    assert [(event.msg, event.value) for event in second_events] == [("miss", None)]
