@@ -21,6 +21,7 @@ import sys
 import uuid
 from itertools import permutations
 from types import ModuleType
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -31,6 +32,7 @@ from hamilton import ad_hoc_utils, base, driver, graph, node
 from hamilton import function_modifiers as fm
 from hamilton.execution import graph_functions
 from hamilton.function_modifiers import schema
+from hamilton.lifecycle import api as lifecycle_api
 from hamilton.lifecycle import base as lifecycle_base
 from hamilton.node import NodeType
 
@@ -382,6 +384,217 @@ def test_add_dependency_input_nodes_compatible_types_order_check():
         d_sig.parameters[param_name].annotation,
         lifecycle_base.LifecycleAdapterSet(),
     )
+
+
+def test_add_dependency_input_nodes_compatible_types_with_asymmetric_edge_hook():
+    """Tests that the secondary compatibility check reverses type_from and type_to for adapters."""
+
+    class CustomWide:
+        pass
+
+    class CustomNarrow:
+        pass
+
+    class CustomUnrelated:
+        pass
+
+    class RecordingAsymmetricEdgeHook(lifecycle_api.EdgeConnectionHook):
+        def __init__(self):
+            self.calls: list[tuple[type, type]] = []
+
+        def check_edge_types_match(self, type_from: type, type_to: type, **kwargs: Any) -> bool:
+            self.calls.append((type_from, type_to))
+            return type_from is CustomWide and type_to is CustomNarrow
+
+        def validate_input(self, node_type: type, input_value: Any, **kwargs: Any) -> bool:
+            return True
+
+    def fn_wide(shared_input: CustomWide) -> int:
+        return 1
+
+    def fn_narrow(shared_input: CustomNarrow) -> int:
+        return 2
+
+    def fn_unrelated(shared_input: CustomUnrelated) -> int:
+        return 3
+
+    def make_node(fn):
+        n = node.Node.from_fn(fn)
+        n._originating_functions = (fn,)
+        return n
+
+    # Order 1: wider type registered first, narrower type second -> triggers reversed secondary check
+    hook_wide_first = RecordingAsymmetricEdgeHook()
+    adapter_wide_first = lifecycle_base.LifecycleAdapterSet(hook_wide_first)
+    nodes_wide_first = {
+        "fn_wide": make_node(fn_wide),
+        "fn_narrow": make_node(fn_narrow),
+    }
+    graph.add_dependency(
+        nodes_wide_first["fn_wide"],
+        "fn_wide",
+        nodes_wide_first,
+        "shared_input",
+        CustomWide,
+        adapter_wide_first,
+    )
+    graph.add_dependency(
+        nodes_wide_first["fn_narrow"],
+        "fn_narrow",
+        nodes_wide_first,
+        "shared_input",
+        CustomNarrow,
+        adapter_wide_first,
+    )
+    assert hook_wide_first.calls == [(CustomNarrow, CustomWide), (CustomWide, CustomNarrow)]
+    assert nodes_wide_first["shared_input"].type is CustomNarrow
+    assert set(nodes_wide_first["shared_input"].originating_functions) == {fn_wide, fn_narrow}
+    assert nodes_wide_first["shared_input"] in nodes_wide_first["fn_narrow"].dependencies
+
+    # Order 2: narrower type registered first, wider type second -> succeeds on primary check
+    hook_narrow_first = RecordingAsymmetricEdgeHook()
+    adapter_narrow_first = lifecycle_base.LifecycleAdapterSet(hook_narrow_first)
+    nodes_narrow_first = {
+        "fn_wide": make_node(fn_wide),
+        "fn_narrow": make_node(fn_narrow),
+    }
+    graph.add_dependency(
+        nodes_narrow_first["fn_narrow"],
+        "fn_narrow",
+        nodes_narrow_first,
+        "shared_input",
+        CustomNarrow,
+        adapter_narrow_first,
+    )
+    graph.add_dependency(
+        nodes_narrow_first["fn_wide"],
+        "fn_wide",
+        nodes_narrow_first,
+        "shared_input",
+        CustomWide,
+        adapter_narrow_first,
+    )
+    assert hook_narrow_first.calls == [(CustomWide, CustomNarrow)]
+    assert nodes_narrow_first["shared_input"].type is CustomNarrow
+
+    # Incompatible external input types still raise after checking both directions
+    hook_incompatible = RecordingAsymmetricEdgeHook()
+    adapter_incompatible = lifecycle_base.LifecycleAdapterSet(hook_incompatible)
+    nodes_incompatible = {
+        "fn_wide": make_node(fn_wide),
+        "fn_unrelated": make_node(fn_unrelated),
+    }
+    graph.add_dependency(
+        nodes_incompatible["fn_wide"],
+        "fn_wide",
+        nodes_incompatible,
+        "shared_input",
+        CustomWide,
+        adapter_incompatible,
+    )
+    with pytest.raises(ValueError, match="incompatible types"):
+        graph.add_dependency(
+            nodes_incompatible["fn_unrelated"],
+            "fn_unrelated",
+            nodes_incompatible,
+            "shared_input",
+            CustomUnrelated,
+            adapter_incompatible,
+        )
+    assert hook_incompatible.calls == [
+        (CustomUnrelated, CustomWide),
+        (CustomWide, CustomUnrelated),
+    ]
+
+    # Non-user-defined (function output) nodes must NOT perform the reversed secondary check
+    def producer() -> CustomWide:
+        return CustomWide()
+
+    def consumer(producer: CustomNarrow) -> int:
+        return 4
+
+    hook_internal = RecordingAsymmetricEdgeHook()
+    adapter_internal = lifecycle_base.LifecycleAdapterSet(hook_internal)
+    nodes_internal = {
+        "producer": make_node(producer),
+        "consumer": make_node(consumer),
+    }
+    with pytest.raises(ValueError, match="does not consider these types to be equivalent"):
+        graph.add_dependency(
+            nodes_internal["consumer"],
+            "consumer",
+            nodes_internal,
+            "producer",
+            CustomNarrow,
+            adapter_internal,
+        )
+    assert hook_internal.calls == [(CustomNarrow, CustomWide)]
+
+
+@pytest.mark.parametrize("adapter_kind", ["edge_hook", "graph_adapter"])
+def test_driver_shared_input_compatible_types_with_asymmetric_adapters(adapter_kind):
+    """Tests that Driver builds identically regardless of function order with asymmetric adapters."""
+
+    class CustomWide:
+        pass
+
+    class CustomNarrow:
+        pass
+
+    class AsymmetricEdgeHook(lifecycle_api.EdgeConnectionHook):
+        def check_edge_types_match(self, type_from: type, type_to: type, **kwargs: Any) -> bool:
+            return type_from is CustomWide and type_to is CustomNarrow
+
+        def validate_input(self, node_type: type, input_value: Any, **kwargs: Any) -> bool:
+            return isinstance(input_value, CustomNarrow)
+
+    class AsymmetricGraphAdapter(base.SimplePythonGraphAdapter):
+        @staticmethod
+        def check_node_type_equivalence(node_type: type, input_type: type) -> bool:
+            return (node_type is CustomNarrow and input_type is CustomWide) or (
+                node_type == input_type
+            )
+
+        @staticmethod
+        def check_input_type(node_type: type, input_value: Any) -> bool:
+            return isinstance(input_value, CustomNarrow)
+
+    def make_adapter():
+        if adapter_kind == "edge_hook":
+            return AsymmetricEdgeHook()
+        return AsymmetricGraphAdapter()
+
+    # Order 1: narrower consumer visited first alphabetically (a_narrow < b_wide)
+    def a_narrow(shared_input: CustomNarrow) -> int:
+        return 1
+
+    def b_wide(shared_input: CustomWide) -> int:
+        return 2
+
+    mod_narrow_first = ad_hoc_utils.create_temporary_module(a_narrow, b_wide)
+    dr_narrow_first = (
+        driver.Builder().with_modules(mod_narrow_first).with_adapters(make_adapter()).build()
+    )
+    assert dr_narrow_first.graph.nodes["shared_input"].type is CustomNarrow
+    assert dr_narrow_first.execute(
+        ["a_narrow", "b_wide"], inputs={"shared_input": CustomNarrow()}
+    ) == {"a_narrow": 1, "b_wide": 2}
+
+    # Order 2: wider consumer visited first alphabetically (a_wide < b_narrow)
+    def a_wide(shared_input: CustomWide) -> int:
+        return 2
+
+    def b_narrow(shared_input: CustomNarrow) -> int:
+        return 1
+
+    mod_wide_first = ad_hoc_utils.create_temporary_module(a_wide, b_narrow)
+    dr_wide_first = (
+        driver.Builder().with_modules(mod_wide_first).with_adapters(make_adapter()).build()
+    )
+    assert dr_wide_first.graph.nodes["shared_input"].type is CustomNarrow
+    assert dr_wide_first.execute(
+        ["a_wide", "b_narrow"], inputs={"shared_input": CustomNarrow()}
+    ) == {"a_wide": 2, "b_narrow": 1}
 
 
 def test_typing_to_primitive_conversion():

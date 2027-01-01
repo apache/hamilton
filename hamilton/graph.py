@@ -92,8 +92,8 @@ def add_dependency(
             types_are_compatible = types_match(required_node.type, param_type)
             types_are_compatible |= adapter_checks_types and adapter.call_lifecycle_method_sync(
                 "do_check_edge_types_match",
-                type_from=param_type,
-                type_to=required_node.type,
+                type_from=required_node.type,
+                type_to=param_type,
             )
             if not types_are_compatible:
                 raise ValueError(
