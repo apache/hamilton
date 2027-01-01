@@ -56,8 +56,52 @@ def _safe_subclass(candidate_type: type, base_type: type) -> bool:
     if len(_get_args(candidate_type)) > 0 or len(_get_args(base_type)) > 0:
         return False
     if inspect.isclass(candidate_type) and inspect.isclass(base_type):
-        return issubclass(candidate_type, base_type)
+        try:
+            return issubclass(candidate_type, base_type)
+        except TypeError:
+            # e.g. a TypedDict, or a Protocol that is not @runtime_checkable or has non-method members.
+            # A class that inherits from the Protocol is still a subclass of it.
+            return base_type in candidate_type.__mro__
     return False
+
+
+def _get_inherited_args(type_: type, base: type) -> tuple:
+    """Gets the type arguments that a type gives to one of its generic bases.
+
+    E.g. for `class IntBox(Box[int])`, the arguments for `Box` are `(int,)`.
+
+    :param type_: Class to inspect, with or without type arguments.
+    :param base: Generic class that it inherits from.
+    :return: The type arguments, or an empty tuple if they are not all known.
+    """
+    origin = typing.get_origin(type_) or type_
+    args = typing.get_args(type_)
+    if origin is base:
+        return () if any(_has_type_variables(arg) for arg in args) else args
+    parameters = getattr(origin, "__parameters__", ())
+    if args and len(args) != len(parameters):  # e.g. a TypeVarTuple
+        return ()
+    known_args = dict(zip(parameters, args, strict=False))
+    for parent in origin.__dict__.get("__orig_bases__", origin.__bases__):
+        parent_origin = typing.get_origin(parent) or parent
+        # `typing.TypedDict` and `typing.NamedTuple` are functions
+        if not inspect.isclass(parent_origin) or base not in parent_origin.__mro__:
+            continue
+        if parent_origin in (typing.Generic, typing.Protocol):
+            continue
+        parent_parameters = getattr(parent, "__parameters__", ())
+        if known_args and typing.get_args(parent) and parent_parameters:
+            parent = parent[tuple(known_args.get(p, p) for p in parent_parameters)]
+        if inherited_args := _get_inherited_args(parent, base):
+            return inherited_args
+    return ()
+
+
+def _has_type_variables(type_: Any) -> bool:
+    """Whether a type is a type variable, or has type variables among its arguments."""
+    return isinstance(type_, typing.TypeVar | typing.ParamSpec) or bool(
+        getattr(type_, "__parameters__", ())
+    )
 
 
 def custom_subclass_check(requested_type: type, param_type: type):
@@ -86,17 +130,17 @@ def custom_subclass_check(requested_type: type, param_type: type):
     if typing_inspect.is_generic_type(requested_type) or typing_inspect.is_tuple_type(
         requested_type
     ):
-        requested_origin_type = typing_inspect.get_origin(requested_type)
+        requested_origin_type = typing_inspect.get_origin(requested_type) or requested_type
         has_generic = True
     if typing_inspect.is_generic_type(param_type) or typing_inspect.is_tuple_type(param_type):
-        param_origin_type = typing_inspect.get_origin(param_type)
+        param_origin_type = typing_inspect.get_origin(param_type) or param_type
         has_generic = True
     # TODO -- consider moving into a graph adapter or elsewhere -- this is perhaps a little too
     #  low-level
-    if has_generic and requested_origin_type == Parallelizable:
+    if has_generic and requested_origin_type == Parallelizable and _get_args(requested_type):
         (requested_type_arg,) = _get_args(requested_type)
         return custom_subclass_check(requested_type_arg, param_type)
-    if has_generic and param_origin_type == Collect:
+    if has_generic and param_origin_type == Collect and _get_args(param_type):
         (param_type_arg,) = _get_args(param_type)
         return custom_subclass_check(requested_type, param_type_arg)
     if requested_origin_type == param_origin_type or _safe_subclass(
@@ -105,6 +149,10 @@ def custom_subclass_check(requested_type: type, param_type: type):
         if has_generic:  # check the args match or they do not have them defined.
             requested_args = _get_args(requested_type)
             param_args = _get_args(param_type)
+            if requested_origin_type != param_origin_type and typing.Generic in getattr(
+                requested_origin_type, "__mro__", ()
+            ):
+                requested_args = _get_inherited_args(requested_type, param_origin_type)
             if (
                 requested_args
                 and param_args

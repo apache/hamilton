@@ -35,7 +35,56 @@ class Y(X):
     pass
 
 
+class NotRuntimeCheckable(typing.Protocol):
+    def method(self) -> int: ...
+
+
+@typing.runtime_checkable
+class HasNonMethodMember(typing.Protocol):
+    attribute: int
+
+
+class SomeTypedDict(typing.TypedDict):
+    key: int
+
+
+class InheritsProtocol(NotRuntimeCheckable):
+    pass
+
+
 custom_type = typing.TypeVar("FOOBAR")
+
+
+class GenericBox(typing.Generic[custom_type]):
+    pass
+
+
+class IntBox(GenericBox[int]):
+    pass
+
+
+class ListBox(GenericBox[list[custom_type]]):
+    pass
+
+
+class IntListBox(ListBox[int]):
+    pass
+
+
+class GenericTypedDict(typing.TypedDict, typing.Generic[custom_type]):
+    key: custom_type
+
+
+class GenericNamedTuple(typing.NamedTuple, typing.Generic[custom_type]):
+    key: custom_type
+
+
+class LabeledDict(dict[str, float], typing.Generic[custom_type]):
+    pass
+
+
+class LabeledIntBox(GenericBox[int], typing.Generic[custom_type]):
+    pass
 
 
 @pytest.mark.parametrize(
@@ -85,6 +134,29 @@ custom_type = typing.TypeVar("FOOBAR")
         (htypes.column[pd.Series, int], int, False),
         (typing.Any, pd.DataFrame, True),
         (pd.DataFrame, typing.Any, False),
+        (NotRuntimeCheckable, GenericBox, False),
+        (GenericBox, NotRuntimeCheckable, False),
+        (GenericBox, GenericBox, True),
+        # a class is compared by the type arguments it gives to its base
+        (GenericBox[int], IntBox, True),
+        (GenericBox[str], IntBox, False),
+        (GenericBox, IntBox, True),
+        (GenericBox[list[int]], IntListBox, True),
+        (GenericBox[list[str]], IntListBox, False),
+        (GenericBox[list[int]], ListBox[int], True),
+        (GenericBox[list[str]], ListBox[int], False),
+        (GenericBox[list[int]], ListBox, True),
+        # the type argument of these classes isn't one of their base
+        (dict, GenericTypedDict[int], True),
+        (tuple, GenericNamedTuple[int], True),
+        (dict, LabeledDict[int], True),
+        (dict[str, float], LabeledDict[int], True),
+        (dict[str, int], LabeledDict[int], False),
+        (GenericBox[int], LabeledIntBox[str], True),
+        (GenericBox[str], LabeledIntBox[str], False),
+        (object, ListBox[int], True),
+        (htypes.Collect, int, False),
+        (int, htypes.Parallelizable, False),
     ],
 )
 def test_custom_subclass_check(param_type, requested_type, expected):
@@ -155,6 +227,14 @@ def test_validate_types_sad(type_):
         # Not safe so we return false
         (list[int], list, False),
         (frozenset[int], set[int], False),
+        # issubclass() raises a TypeError for these types
+        (X, NotRuntimeCheckable, False),
+        (X, HasNonMethodMember, False),
+        (dict, SomeTypedDict, False),
+        # but a class is still a subclass of itself and of what it inherits from
+        (NotRuntimeCheckable, NotRuntimeCheckable, True),
+        (InheritsProtocol, NotRuntimeCheckable, True),
+        (SomeTypedDict, SomeTypedDict, True),
     ],
 )
 def test__safe_subclass(candidate, type_, expected):

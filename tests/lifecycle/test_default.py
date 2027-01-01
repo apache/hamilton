@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Generic, Protocol, TypeVar
+
 import pytest
 
 from hamilton import ad_hoc_utils, driver
@@ -39,6 +41,105 @@ def test_noedge_input_type_checking_with_adapter():
     )
     actual = dr.execute(["baz"], inputs={"a": 1.02, "number": "aaasdfdsf"})
     assert actual == {"baz": "1.02 2 aaasdfdsf"}
+
+
+def test_noedge_input_type_checking_with_protocol_that_is_not_runtime_checkable():
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    class FileReader:
+        def read(self) -> str:
+            return "data"
+
+    def reader() -> FileReader:
+        return FileReader()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    dr = (
+        driver.Builder()
+        .with_modules(ad_hoc_utils.create_temporary_module(reader, content))
+        .with_adapters(default.NoEdgeAndInputTypeChecking())
+        .build()
+    )
+    assert dr.execute(["content"]) == {"content": "data"}
+
+
+def test_bare_generic_producer_rejected_for_unrelated_protocol_by_default():
+    T = TypeVar("T")
+
+    class Packet(Generic[T]):
+        pass
+
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    def reader() -> Packet:
+        return Packet()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    module = ad_hoc_utils.create_temporary_module(reader, content)
+
+    with pytest.raises(ValueError, match="content is expecting reader"):
+        driver.Builder().with_modules(module).build()
+
+    dr = (
+        driver.Builder()
+        .with_modules(module)
+        .with_adapters(default.NoEdgeAndInputTypeChecking())
+        .build()
+    )
+    assert dr is not None
+
+
+def test_class_that_inherits_from_protocol_accepted_by_default():
+    class Reader(Protocol):
+        def read(self) -> str: ...
+
+    class FileReader(Reader):
+        def read(self) -> str:
+            return "data"
+
+    def reader() -> FileReader:
+        return FileReader()
+
+    def content(reader: Reader) -> str:
+        return reader.read()
+
+    module = ad_hoc_utils.create_temporary_module(reader, content)
+    dr = driver.Builder().with_modules(module).build()
+    assert dr.execute(["content"]) == {"content": "data"}
+
+
+def test_type_argument_fixed_by_subclass_is_checked_by_default():
+    T_co = TypeVar("T_co", covariant=True)
+
+    class Reader(Protocol[T_co]):
+        def read(self) -> T_co: ...
+
+    class IntReader(Reader[int]):
+        def read(self) -> int:
+            return 42
+
+    def source() -> IntReader:
+        return IntReader()
+
+    def number(source: Reader[int]) -> int:
+        return source.read() + 1
+
+    def text(source: Reader[str]) -> str:
+        return source.read().upper()
+
+    module = ad_hoc_utils.create_temporary_module(source, number)
+    dr = driver.Builder().with_modules(module).build()
+    assert dr.execute(["number"]) == {"number": 43}
+
+    module = ad_hoc_utils.create_temporary_module(source, text)
+    with pytest.raises(ValueError, match="text is expecting source"):
+        driver.Builder().with_modules(module).build()
 
 
 def test_function_input_output_type_checker_handles_pep604_union_of_generics():
