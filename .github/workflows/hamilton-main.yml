@@ -20,6 +20,9 @@ on:
     branches:
         - main
     paths:
+        - '.agents/skills/**'
+        - '.claude/skills/**'
+        - 'dev_tools/skills/**'
         - '.github/**'
         - 'examples/**'
         - 'hamilton/**'
@@ -53,6 +56,9 @@ jobs:
           run: |
             uv sync --dev
             uv run prek run --all-files --hook-stage pre-merge-commit
+
+        - name: Test skill helpers
+          run: uv run --no-project --with pytest python -m pytest -q dev_tools/skills
 
   test:
     name: "Unit Tests"
