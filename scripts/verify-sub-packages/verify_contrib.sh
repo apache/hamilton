@@ -114,8 +114,8 @@ build_dir="/tmp/build-contrib-$$"
 mkdir -p "$build_dir"
 tar xzf "$ARTIFACTS_DIR/$SRC_TAR" -C "$build_dir"
 src_dir="$build_dir/${SRC_TAR%.tar.gz}"
-if (cd "$src_dir" && uv run --no-project --with flit --with twine python \
-        scripts/apache_release_helper.py --rebuild --package contrib "$VERSION" "$RC"); then
+if (cd "$src_dir" && uv run --no-project scripts/apache_release_helper.py \
+        --rebuild --package contrib "$VERSION" "$RC"); then
     echo "  ✓ Built from source successfully"
 else
     echo "  ✗ Build from source failed"

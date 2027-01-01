@@ -100,7 +100,7 @@ def signing_key():
 
 
 @pytest.mark.parametrize("key", PROJECTS)
-def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
+def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path, monkeypatch):
     project = Path(PROJECTS[key]) / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
     name = "apache-hamilton" if key == "hamilton" else f"apache-hamilton-{key}"
@@ -151,12 +151,52 @@ def test_complete_release(key, checkout, signing_key, rat_jar, tmp_path):
     with tarfile.open(source) as archive:
         archive.extractall(tmp_path, filter="data")
     root = tmp_path / prefix
+    if key == "ui":
+        # A voter's local frontend settings must not change the release.
+        monkeypatch.setenv("VITE_USE_POSTHOG", "true")
+        monkeypatch.setenv("NODE_ENV", "production")
     run("python", HELPER, "--rebuild", "--package", key, version, "0", cwd=root)
     rebuilt = root / PROJECTS[key] / "dist"
     for artifact in (sdist, wheel):
         assert (rebuilt / artifact.name).read_bytes() == artifact.read_bytes()
+    if key == "lsp":
+        # Exercise the voter CLI on a copy of the signed LSP candidate.
+        check_rebuild_cli(shutil.copytree(dist, tmp_path / "candidate"), version)
     assert git("rev-parse", "HEAD") == checkout
     assert not git("status", "--porcelain")
+
+
+def check_rebuild_cli(dist, version):
+    command = [
+        "python",
+        "scripts/verify_rebuild.py",
+        "--package",
+        "lsp",
+        version,
+        "--artifacts-dir",
+        dist,
+    ]
+    sdist = dist / f"apache_hamilton_lsp-{version}.tar.gz"
+    wheel = next(dist.glob("*.whl"))
+    output = subprocess.check_output(command, text=True)
+    for artifact in (sdist, wheel):
+        assert f"Matched {artifact.name}" in output
+
+    extra = "hamilton_lsp/unexpected.py"
+    with zipfile.ZipFile(wheel, "a") as archive:
+        archive.writestr(extra, "unexpected")
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert f"Matched {sdist.name}" in result.stdout
+    assert extra in result.stderr
+
+    # Change the candidate sdist too. Both differences must survive one run.
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.addfile(tarfile.TarInfo("unexpected.py"))
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert sdist.name in result.stderr and "SHA512 differs" in result.stderr
+    assert extra in result.stderr
 
 
 @pytest.fixture(scope="session")

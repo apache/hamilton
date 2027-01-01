@@ -113,7 +113,8 @@ dev = [
 ]
 release = [
   "build", # the sf-hamilton*-redirect packages' build.sh
-  "flit",
+  "flit==4.2.0",
+  "flit_core==4.2.0",
   "twine",
 ]
 test = [

@@ -125,8 +125,8 @@ else
     echo "  ✓ Source tarball does not contain compiled frontend assets"
 fi
 
-if (cd "$src_dir" && uv run --no-project --with flit --with twine python \
-        scripts/apache_release_helper.py --rebuild --package ui "$VERSION" "$RC"); then
+if (cd "$src_dir" && uv run --no-project scripts/apache_release_helper.py \
+        --rebuild --package ui "$VERSION" "$RC"); then
     echo "  ✓ Built from source successfully"
 else
     echo "  ✗ Build from source failed"

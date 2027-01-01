@@ -107,7 +107,17 @@ the release tools without creating a root `uv.lock`. Project-mode `uv run`
 or `uv sync` can create that file, which blocks signing and tagging in a
 checkout where the lockfile is untracked.
 
+Flit records its version in the wheel. Keep the Flit and flit_core pins in
+the release group and the inline dependencies of `scripts/apache_release_helper.py`
+in sync so release managers and voters use the same tools.
+
 ## Building a Release
+
+For UI releases and rebuilds, the helper uses `ui/frontend/.env.local` from
+the Apache source archive. It ignores `VITE_*` and `NODE_ENV` from the release
+manager’s or voter’s shell so local overrides cannot change the bundled UI
+or cause npm to skip build dependencies. Running `npm run build` directly
+still honors local settings.
 
 Set these variables for the release you're building:
 
