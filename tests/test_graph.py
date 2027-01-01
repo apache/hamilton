@@ -21,6 +21,7 @@ import sys
 import uuid
 from itertools import permutations
 from types import ModuleType
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -274,6 +275,62 @@ def test_add_dependency_input_nodes_mismatch_on_types_complex():
             f_sig.parameters[param_name].annotation,
             lifecycle_base.LifecycleAdapterSet(),
         )
+
+
+@pytest.mark.parametrize("order", [*permutations("abc"), *permutations("abcd")])
+def test_shared_input_type_independent_of_consumer_order(order):
+    class Left:
+        pass
+
+    class Right:
+        pass
+
+    class Both(Left, Right):
+        pass
+
+    def a(x: int | str, y: Left) -> int:
+        return 1
+
+    def b(x: str | float, y: Right) -> int:
+        return 2
+
+    def c(x: str, y: Both) -> int:
+        return 3
+
+    def d(x: Any, y: Any) -> int:
+        return 4
+
+    consumers = {"a": a, "b": b, "c": c, "d": d}
+    modules = [ad_hoc_utils.create_temporary_module(consumers[name]) for name in order]
+    nodes = graph.create_function_graph(*modules, config={})
+
+    assert nodes["x"].type is str
+    assert nodes["y"].type is Both
+    for name in order:
+        assert nodes[name].dependencies == [nodes["x"], nodes["y"]]
+    for key in ("x", "y"):
+        assert nodes[key].depended_on_by == [nodes[name] for name in order]
+
+
+@pytest.mark.parametrize("any_first", [False, True])
+def test_shared_input_does_not_infer_an_undeclared_intersection(any_first):
+    def unconstrained(x: Any) -> int:
+        return 0
+
+    def a(x: int | str) -> int:
+        return 1
+
+    def b(x: str | float) -> int:
+        return 2
+
+    def c(x: str | bytes) -> int:
+        return 3
+
+    modules = [ad_hoc_utils.create_temporary_module(a, b, c)]
+    if any_first:
+        modules.insert(0, ad_hoc_utils.create_temporary_module(unconstrained))
+    with pytest.raises(ValueError, match="incompatible types"):
+        graph.create_function_graph(*modules, config={})
 
 
 def test_add_dependency_input_nodes_compatible_types():

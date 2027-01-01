@@ -56,6 +56,36 @@ class VisualizationNodeModifiers(Enum):
     IS_OVERRIDE = 4
 
 
+def _find_common_input_declaration(
+    nodes: dict[str, node.Node], param_name: str, adapter: lifecycle_base.LifecycleAdapterSet
+) -> tuple[type, node.Node] | None:
+    """Find a declared type for param_name that every consumer in nodes accepts.
+
+    Return the type and its declaring node, or None if neither the standard checks
+    nor the adapter find a compatible declaration.
+    """
+    declarations = [
+        (n.input_types[param_name][0], n) for n in nodes.values() if param_name in n.input_types
+    ]
+    if len(declarations) < 3:
+        return None
+    adapter_checks_types = adapter.does_method("do_check_edge_types_match", is_async=False)
+    for candidate, consumer in declarations:
+        # Any matches every edge but cannot narrow two incompatible declarations.
+        if candidate is not Any and all(
+            types_match(expected, candidate)
+            or (
+                adapter_checks_types
+                and adapter.call_lifecycle_method_sync(
+                    "do_check_edge_types_match", type_from=expected, type_to=candidate
+                )
+            )
+            for expected, _ in declarations
+        ):
+            return candidate, consumer
+    return None
+
+
 def add_dependency(
     func_node: node.Node,
     func_name: str,
@@ -85,17 +115,25 @@ def add_dependency(
             type_from=param_type,
             type_to=required_node.type,
         )
-        if not types_do_match and required_node.user_defined:
+        # Any accepts every edge, but must not hide a later input constraint.
+        narrow_any = required_node.type is Any and param_type is not Any
+        if required_node.user_defined and (narrow_any or not types_do_match):
             # check the case that two input type expectations are compatible, e.g. is one a subset of the other
             # this could be the case when one is a union and the other is a subset of that union
             # which is fine for inputs. If they are not compatible, we raise an error.
-            types_are_compatible = types_match(required_node.type, param_type)
+            types_are_compatible = narrow_any or types_match(required_node.type, param_type)
             types_are_compatible |= adapter_checks_types and adapter.call_lifecycle_method_sync(
                 "do_check_edge_types_match",
                 type_from=param_type,
                 type_to=required_node.type,
             )
-            if not types_are_compatible:
+            # A later consumer may declare a subtype of both incomparable types.
+            declaration = (
+                (param_type, func_node)
+                if types_are_compatible
+                else _find_common_input_declaration(nodes, param_name, adapter)
+            )
+            if declaration is None:
                 raise ValueError(
                     f"Error: Two or more functions are requesting {param_name}, but have incompatible types. "
                     f"{func_name} requires {param_name} to be {param_type}, but found another function(s) "
@@ -107,9 +145,10 @@ def add_dependency(
                 )
             else:
                 # replace the current type with this "tighter" type.
-                required_node.set_type(param_type)
+                input_type, consumer = declaration
+                required_node.set_type(input_type)
                 # add to the originating functions
-                for og_func in func_node.originating_functions:
+                for og_func in consumer.originating_functions or ():
                     required_node.add_originating_function(og_func)
         elif not types_do_match:
             raise ValueError(
@@ -143,6 +182,9 @@ def update_dependencies(
     mutate + return the passed-in dict + nodes.
 
     Note: this will add in "input" nodes if they are not already present.
+    When consumers disagree on an external input type, Hamilton looks for a type
+    declared by one of them that all consumers accept. It does not infer new types
+    from the intersection of their annotations.
 
     :param in_place: Whether or not to modify in-place, or copy/return
     :param nodes: Nodes that form the DAG we're updating
