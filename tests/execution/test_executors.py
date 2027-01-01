@@ -28,6 +28,8 @@ from hamilton.execution.executors import (
     MultiProcessingExecutor,
     MultiThreadingExecutor,
     SynchronousLocalTaskExecutor,
+    TaskFuture,
+    base_execute_task,
 )
 from hamilton.execution.grouping import (
     GroupByRepeatableBlocks,
@@ -37,6 +39,7 @@ from hamilton.execution.grouping import (
     NodeGroupPurpose,
     TaskImplementation,
 )
+from hamilton.execution.state import TaskState
 from hamilton.htypes import Collect, Parallelizable
 from hamilton.lifecycle import base as lifecycle_base
 
@@ -364,3 +367,59 @@ def test_parallel_end_to_end_with_empty_list():
     parallel_collect_multiple_arguments._reset_counter()
     res = dr.execute(["final"], overrides={"number_of_steps": 0})
     assert res["final"] == parallel_linear_basic._calc(0)
+
+
+def test_execution_loop_pauses_while_waiting_for_running_tasks(monkeypatch):
+    """Polling running tasks without a pause keeps a core busy and starves the tasks themselves."""
+    pauses = []
+
+    class FutureDoneAfterThreePauses(TaskFuture):
+        def __init__(self, task):
+            self.task = task
+            self.start = len(pauses)
+            self.polls = 0
+
+        def get_state(self):
+            self.polls += 1
+            assert self.polls < 50, "The execution loop polls without pausing"
+            done = len(pauses) - self.start >= 3
+            return TaskState.SUCCESSFUL if done else TaskState.RUNNING
+
+        def get_result(self):
+            return base_execute_task(self.task) if len(pauses) - self.start >= 3 else None
+
+    class OneTaskAtATimeExecutor(SynchronousLocalTaskExecutor):
+        future = None
+
+        def submit_task(self, task):
+            self.future = FutureDoneAfterThreePauses(task)
+            return self.future
+
+        def can_submit_task(self):
+            return self.future is None or self.future.get_state() == TaskState.SUCCESSFUL
+
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    dr = (
+        driver.Builder()
+        .with_modules(parallel_linear_basic)
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_local_executor(SynchronousLocalTaskExecutor())
+        .with_remote_executor(OneTaskAtATimeExecutor())
+        .build()
+    )
+    assert dr.execute(["final"])["final"] == parallel_linear_basic._calc()
+    assert pauses
+
+
+def test_execution_loop_does_not_pause_with_synchronous_executor(monkeypatch):
+    pauses = []
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    dr = (
+        driver.Builder()
+        .with_modules(parallel_linear_basic)
+        .enable_dynamic_execution(allow_experimental_mode=True)
+        .with_remote_executor(SynchronousLocalTaskExecutor())
+        .build()
+    )
+    assert dr.execute(["final"])["final"] == parallel_linear_basic._calc()
+    assert not pauses
