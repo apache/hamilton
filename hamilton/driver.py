@@ -396,16 +396,16 @@ class Driver:
     @staticmethod
     def _enforce_node_packages(
         graph: graph.FunctionGraph,
-        node_packages: typing.Sequence["packaging.NodePackage"],
+        node_packages: typing.Sequence["packaging.NodePackage | packaging.PackageManifest"],
     ):
-        """Validates the constructed graph against each supplied node package.
+        """Validates that the constructed graph implements each supplied node package.
 
         :param graph: Graph to validate against.
-        :param node_packages: Packages the driver should be compatible with.
-        :raises PackageValidationError: If a package is incompatible with the graph.
+        :param node_packages: Packages the graph should implement.
+        :raises PackageValidationError: If the graph does not implement a package.
         """
         for node_package in node_packages:
-            report = packaging.validate_package(node_package, graph)
+            report = packaging.validate_package(node_package, graph, installed=True)
             if not report.is_valid:
                 raise packaging.PackageValidationError(report)
 
@@ -420,7 +420,7 @@ class Driver:
         _materializers: typing.Sequence[ExtractorFactory | MaterializerFactory] = None,
         _graph_executor: GraphExecutor = None,
         _use_legacy_adapter: bool = True,
-        _node_packages: typing.Sequence["packaging.NodePackage"] = None,
+        _node_packages: typing.Sequence["packaging.NodePackage | packaging.PackageManifest"] = None,
     ):
         """Constructor: creates a DAG given the configuration & modules to crawl.
 
@@ -813,7 +813,7 @@ class Driver:
             results = [Variable.from_node(n) for n in all_nodes]
         return results
 
-    def list_packages(self) -> list["packaging.NodePackage"]:
+    def list_packages(self) -> list["packaging.NodePackage | packaging.PackageManifest"]:
         """Returns the node packages this driver was built with.
 
         :return: The packages supplied via ``Builder.with_packages`` (empty if none).
@@ -823,14 +823,14 @@ class Driver:
     def validate_packages(self) -> list["packaging.ValidationReport"]:
         """Validates each of this driver's node packages against its built graph.
 
-        Since a driver only builds when its packages are compatible, this returns
+        Since a driver only builds when its graph implements its packages, this returns
         problem-free reports for a successfully built driver. It is primarily useful
         for inspecting the per-package validation result programmatically.
 
         :return: One report per package, in the order the packages were supplied.
         """
         return [
-            packaging.validate_package(node_package, self.graph)
+            packaging.validate_package(node_package, self.graph, installed=True)
             for node_package in self._node_packages
         ]
 
@@ -1934,24 +1934,34 @@ class Builder:
         self.materializers.extend(materializers)
         return self
 
-    def with_packages(self, *node_packages: "packaging.NodePackage") -> Self:
-        """Declares node packages the built dataflow must be compatible with.
+    def with_packages(
+        self, *node_packages: "packaging.NodePackage | packaging.PackageManifest"
+    ) -> Self:
+        """Declares node packages the built dataflow must implement.
 
-        Each package is validated against the driver's built graph when the driver is
-        built; building fails with a ``PackageValidationError`` if a package is
-        incompatible.
+        A package is a contract; it does not add nodes to the dataflow. Supply the module
+        that implements it via ``with_modules(...)`` as usual. When the driver is built,
+        its graph must compute every node each package provides and satisfy everything the
+        package requires; otherwise building fails with a ``PackageValidationError``.
 
-        :param node_packages: packages the dataflow should satisfy
+        To check whether a package fits a dataflow before adding its module, use
+        ``hamilton.packaging.validate_package``.
+
+        :param node_packages: packages, or manifests imported with
+            ``hamilton.packaging.import_manifest``, the dataflow should implement
         :return: self
         """
-        if any(not isinstance(p, packaging.NodePackage) for p in node_packages):
+        if any(
+            not isinstance(p, (packaging.NodePackage, packaging.PackageManifest))
+            for p in node_packages
+        ):
             if len(node_packages) == 1 and isinstance(node_packages[0], Sequence):
                 raise ValueError(
                     "`.with_packages()` received a sequence. Unpack it by prepending `*` e.g., `*[package_a, package_b]`"
                 )
             else:
                 raise ValueError(
-                    f"`.with_packages()` only accepts packages. Received instead: {node_packages}"
+                    f"`.with_packages()` only accepts packages and manifests. Received instead: {node_packages}"
                 )
 
         self.node_packages.extend(node_packages)

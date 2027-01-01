@@ -213,7 +213,7 @@ class AsyncDriver(driver.Driver):
         result_builder: base.ResultMixin | None = None,
         adapters: list[lifecycle.LifecycleAdapter] = None,
         allow_module_overrides: bool = False,
-        _node_packages: typing.Sequence["packaging.NodePackage"] = None,
+        _node_packages: typing.Sequence["packaging.NodePackage | packaging.PackageManifest"] = None,
     ):
         """Instantiates an asynchronous driver.
 

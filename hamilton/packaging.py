@@ -24,8 +24,15 @@ types it expects), the configuration keys it needs, and the dependency edges amo
 of these. Packages can be serialized to a JSON manifest, exported to and imported from
 files, validated for compatibility against a host dataflow's graph, checked for
 conflicts against other packages, and composed into larger packages.
+
+A package is a contract, not an implementation: the functions themselves are still
+distributed as Hamilton modules. A receiving project checks the contract against its
+graph with :func:`validate_package`, then adds the module and registers the contract with
+``Builder.with_packages(...)``, which enforces that the built graph implements it.
 """
 
+import ast
+import builtins
 import heapq
 import json
 import pathlib
@@ -33,7 +40,7 @@ import typing
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from hamilton import graph, htypes
+from hamilton import graph, htypes, node
 from hamilton.node import DependencyType
 
 VALIDATION_CATEGORIES = frozenset(
@@ -43,6 +50,9 @@ VALIDATION_CATEGORIES = frozenset(
         "dependency_type_mismatch",
         "missing_dependency",
         "config_requirement_missing",
+        "config_type_mismatch",
+        "missing_node",
+        "node_mismatch",
     }
 )
 
@@ -51,6 +61,7 @@ CONFLICT_CATEGORIES = frozenset(
         "duplicate_node",
         "requirement_mismatch",
         "requirement_disagreement",
+        "config_disagreement",
     }
 )
 
@@ -195,6 +206,19 @@ def _validate_names(value: Any, description: str) -> tuple[str, ...]:
     return tuple(sorted(set(materialized)))
 
 
+def _config_key_mapping(value: Any, description: str, unspecified: Any) -> Any:
+    """Turns configuration keys given as bare names into a name-to-type mapping.
+
+    :param value: Mapping of key name to expected type, or an iterable of names.
+    :param description: Human-readable description used in the error messages.
+    :param unspecified: The type to record for keys given without one.
+    :return: The mapping; one passed in is returned as is, without validating it.
+    """
+    if isinstance(value, Mapping):
+        return value
+    return dict.fromkeys(_validate_names(value, description), unspecified)
+
+
 def _validate_dependency_edges(
     owner: str,
     provides: Mapping[str, Any],
@@ -282,16 +306,173 @@ def _produced_satisfies(expected_type: Any, produced_type: Any) -> bool:
     return htypes.types_match(expected_type, produced_type)
 
 
-def _mutually_compatible(first_type: Any, second_type: Any) -> bool:
-    """Checks that two producer types are interchangeable in either direction.
+def _required_inputs(node_: node.Node) -> dict[str, Any]:
+    """Returns the inputs a node cannot run without.
 
-    :param first_type: One produced type.
-    :param second_type: The other produced type.
-    :return: True if each type satisfies the other.
+    :param node_: The node to inspect.
+    :return: Mapping of input name to the type the node declares for it, without
+        optional (defaulted) parameters.
     """
-    return _produced_satisfies(first_type, second_type) and _produced_satisfies(
-        second_type, first_type
+    return {
+        dep_name: type_
+        for dep_name, (type_, dep_kind) in node_.input_types.items()
+        if dep_kind != DependencyType.OPTIONAL
+    }
+
+
+def _consumed_type(name: str, declared_types: list[Any], produced_type: Any) -> Any:
+    """Finds the one type that satisfies every consumer of a dependency.
+
+    :param name: Name of the dependency, used in the error message.
+    :param declared_types: The types the consumers declare for it, at least one.
+    :param produced_type: The type the source graph supplies. It is the fallback when no
+        declared type satisfies every consumer, as the source graph accepts it for all.
+    :return: The type to record for the dependency.
+    """
+    resolved = []
+    for type_ in declared_types:
+        while isinstance(type_, htypes._TYPE_ALIAS_TYPES):
+            type_ = type_.__value__
+        resolved.append(type_)
+    constraints = [type_ for type_ in resolved if type_ != Any]
+    if not constraints:
+        return Any
+    candidates = [
+        candidate
+        for candidate in constraints
+        if _is_type_annotation(candidate)
+        and all(_produced_satisfies(other, candidate) for other in constraints)
+    ]
+    if candidates:
+        # `list` and `list[int]` satisfy each other; keep the one that says more
+        return max(candidates, key=lambda type_: bool(typing.get_args(type_)))
+    if produced_type == Any:
+        rendered = sorted({_render_type(type_) for type_ in constraints})
+        raise PackagingError(
+            f"The packaged nodes consume '{name}' with types {rendered}, and no single type "
+            "satisfies all of them."
+        )
+    return produced_type
+
+
+def _render_type(type_: Any) -> str:
+    """Renders a type the way manifests do.
+
+    :param type_: A type, or a type a manifest has already rendered.
+    :return: The rendered type.
+    """
+    return type_ if isinstance(type_, str) else htypes.get_type_as_string(type_)
+
+
+def _resolve_rendered_type(rendered: str) -> Any:
+    """Recovers the type behind a manifest's rendering, where the rendering allows it.
+
+    Builtins, ``typing`` generics, and unions of them can be recovered. Other classes
+    are rendered without their module, so they cannot.
+
+    :param rendered: The rendered type.
+    :return: The type, or the rendering itself if it cannot be recovered.
+    """
+    special = {
+        "Any": Any,
+        "NoneType": type(None),
+        "None": type(None),
+        "Collect": htypes.Collect,
+        "Parallelizable": htypes.Parallelizable,
+    }
+
+    def resolve(expression: ast.expr) -> Any:
+        if isinstance(expression, ast.Constant) and expression.value is None:
+            return type(None)
+        if isinstance(expression, ast.Name):
+            type_ = special.get(expression.id, getattr(builtins, expression.id, None))
+            if _is_type_annotation(type_):
+                return type_
+        elif isinstance(expression, ast.BinOp) and isinstance(expression.op, ast.BitOr):
+            return typing.Union[resolve(expression.left), resolve(expression.right)]  # noqa: UP007
+        elif isinstance(expression, ast.Subscript) and isinstance(expression.value, ast.Name):
+            inner = expression.slice
+            args = tuple(
+                resolve(arg) for arg in (inner.elts if isinstance(inner, ast.Tuple) else [inner])
+            )
+            base_name = expression.value.id
+            if base_name in ("Union", "Optional"):
+                return typing.Union[args]  # noqa: UP007
+            base = special.get(base_name) or getattr(
+                builtins, base_name, getattr(typing, base_name, None)
+            )
+            return base[args if len(args) > 1 else args[0]]
+        raise TypeError(f"Cannot resolve {ast.dump(expression)}.")
+
+    try:
+        return resolve(ast.parse(rendered, mode="eval").body)
+    except (SyntaxError, TypeError, ValueError):
+        return rendered
+
+
+def _types_compatible(
+    expected_type: Any, produced_type: Any, fn_graph: "graph.FunctionGraph"
+) -> bool:
+    """Checks a contract's type against a host's, when either may come from a manifest.
+
+    Real types follow Hamilton's edge rule, including any adapter on the host that
+    loosens it. Rendered types are recovered where possible and otherwise compared by
+    class name. A rendering that cannot be decided that way is accepted: Hamilton checks
+    the real annotations once the implementing module is part of the graph.
+
+    :param expected_type: The type the consumer declares, possibly rendered.
+    :param produced_type: The type the producer emits, possibly rendered.
+    :param fn_graph: The host graph, whose adapters may loosen the rule.
+    :return: False if the types are known to be incompatible.
+    """
+    if isinstance(expected_type, str) or isinstance(produced_type, str):
+        if _render_type(expected_type) == _render_type(produced_type):
+            return True
+        if isinstance(expected_type, str):
+            expected_type = _resolve_rendered_type(expected_type)
+        if isinstance(produced_type, str):
+            produced_type = _resolve_rendered_type(produced_type)
+    if isinstance(produced_type, str) or produced_type == Any:
+        return True
+    if isinstance(expected_type, str):
+        if not expected_type.isidentifier() or hasattr(typing, expected_type):
+            return True
+        while typing.get_origin(produced_type) in (typing.Annotated, htypes.Parallelizable):
+            produced_type = typing.get_args(produced_type)[0]
+        produced_class = typing.get_origin(produced_type) or produced_type
+        return expected_type in {c.__name__ for c in getattr(produced_class, "__mro__", ())}
+    if _produced_satisfies(expected_type, produced_type):
+        return True
+    adapter = fn_graph.adapter
+    return (
+        adapter is not None
+        and adapter.does_method("do_check_edge_types_match", is_async=False)
+        and adapter.call_lifecycle_method_sync(
+            "do_check_edge_types_match", type_from=expected_type, type_to=produced_type
+        )
     )
+
+
+def _config_value_matches(expected_type: Any, value: Any, fn_graph: "graph.FunctionGraph") -> bool:
+    """Checks a configuration value the way the driver checks it before execution.
+
+    :param expected_type: The type the package declares, possibly rendered.
+    :param value: The value the host configuration supplies.
+    :param fn_graph: The host graph, whose adapters may replace the check.
+    :return: False if the driver would reject the value.
+    """
+    if value is None:
+        return True
+    if isinstance(expected_type, str):
+        expected_type = _resolve_rendered_type(expected_type)
+        if isinstance(expected_type, str):
+            return _types_compatible(expected_type, type(value), fn_graph)
+    adapter = fn_graph.adapter
+    if adapter is not None and adapter.does_method("do_validate_input", is_async=False):
+        return adapter.call_lifecycle_method_sync(
+            "do_validate_input", node_type=expected_type, input_value=value
+        )
+    return htypes.check_input_type(expected_type, value)
 
 
 class NodePackage:
@@ -310,7 +491,7 @@ class NodePackage:
         provides: Mapping[str, Any] = None,
         requires: Mapping[str, Any] = None,
         dependencies: Mapping[str, Iterable[str]] = None,
-        config_keys: Iterable[str] = None,
+        config_keys: Mapping[str, Any] | Iterable[str] = None,
     ):
         """Creates a package from explicit declarations.
 
@@ -321,7 +502,8 @@ class NodePackage:
         :param dependencies: Mapping of provided node name to the iterable of names it
             consumes. Every listed name must be a provided node, a required dependency,
             or a configuration key.
-        :param config_keys: Iterable of configuration key names the package needs.
+        :param config_keys: Mapping of configuration key name to the expected type of its
+            value. An iterable of names is also accepted; their values are not checked.
         """
         self.name = _validate_string(name, "Package name")
         self.version = _validate_version(version, f"Package '{self.name}' version")
@@ -332,7 +514,10 @@ class NodePackage:
             raise PackagingError(
                 f"Package '{self.name}' cannot both provide and require: {sorted(overlap)}."
             )
-        self.config_keys = _validate_names(config_keys, f"Package '{self.name}' config_keys")
+        config_description = f"Package '{self.name}' config_keys"
+        self.config_keys = _validate_type_mapping(
+            _config_key_mapping(config_keys, config_description, Any), config_description
+        )
         known_targets = set(self.provides) | set(self.requires) | set(self.config_keys)
         self.dependencies = _validate_dependency_edges(
             f"Package '{self.name}'", self.provides, known_targets, dependencies
@@ -355,6 +540,11 @@ class NodePackage:
         classified as internal edges, external requirements, or configuration keys
         depending on whether the dependency is selected, another graph node, or a
         configuration entry. Optional (defaulted) parameters are ignored.
+
+        Requirements and configuration keys are typed by what the selected nodes declare
+        for them, not by what this graph happens to supply, so a host may satisfy them
+        with anything the nodes accept. A dependency shared by several selected nodes is
+        recorded with a type that satisfies all of them.
 
         :param fn_graph: The driver's built internal graph, i.e. ``Driver.graph``.
         :param node_names: Iterable of node names to package.
@@ -392,9 +582,7 @@ class NodePackage:
             stack = list(selection)
             while stack:
                 current = stack.pop()
-                for dep_name, (_, dep_kind) in fn_graph.nodes[current].input_types.items():
-                    if dep_kind == DependencyType.OPTIONAL:
-                        continue
+                for dep_name in _required_inputs(fn_graph.nodes[current]):
                     if dep_name in fn_graph.config or dep_name in selected:
                         continue
                     if fn_graph.nodes[dep_name].user_defined:
@@ -402,22 +590,25 @@ class NodePackage:
                     selected.add(dep_name)
                     stack.append(dep_name)
         provides = {}
-        requires = {}
         dependencies = {}
-        config_keys = set()
+        declared_types = {}
         for node_name in sorted(selected):
             node_ = fn_graph.nodes[node_name]
             provides[node_name] = node_.type
-            edge_targets = []
-            for dep_name, (_, dep_kind) in node_.input_types.items():
-                if dep_kind == DependencyType.OPTIONAL:
-                    continue
-                if dep_name in fn_graph.config:
-                    config_keys.add(dep_name)
-                elif dep_name not in selected:
-                    requires[dep_name] = fn_graph.nodes[dep_name].type
-                edge_targets.append(dep_name)
-            dependencies[node_name] = edge_targets
+            required_inputs = _required_inputs(node_)
+            dependencies[node_name] = list(required_inputs)
+            for dep_name, type_ in required_inputs.items():
+                declared_types.setdefault(dep_name, []).append(type_)
+        requires = {}
+        config_keys = {}
+        for dep_name, types_ in declared_types.items():
+            if dep_name in fn_graph.config:
+                boundary = config_keys
+            elif dep_name not in selected:
+                boundary = requires
+            else:
+                continue
+            boundary[dep_name] = _consumed_type(dep_name, types_, fn_graph.nodes[dep_name].type)
         return cls(
             name,
             version=version,
@@ -458,7 +649,9 @@ class NodePackage:
                 for dep_name, type_ in self.requires.items()
             },
             dependencies=self.dependencies,
-            config_keys=self.config_keys,
+            config_keys={
+                key: htypes.get_type_as_string(type_) for key, type_ in self.config_keys.items()
+            },
         )
 
     def __eq__(self, other: Any) -> bool:
@@ -485,7 +678,7 @@ class PackageManifest:
         provides: Mapping[str, str],
         requires: Mapping[str, str],
         dependencies: Mapping[str, Iterable[str]],
-        config_keys: Iterable[str],
+        config_keys: Mapping[str, str] | Iterable[str],
     ):
         """Creates a manifest from its fields.
 
@@ -494,7 +687,8 @@ class PackageManifest:
         :param provides: Mapping of provided node name to rendered output type.
         :param requires: Mapping of required dependency name to rendered expected type.
         :param dependencies: Mapping of provided node name to the names it consumes.
-        :param config_keys: Iterable of configuration key names.
+        :param config_keys: Mapping of configuration key name to rendered expected type.
+            An iterable of names is also accepted; their types are recorded as ``Any``.
         """
         self.name = _validate_string(name, "Manifest name")
         self.version = _validate_version(version, f"Manifest '{self.name}' version")
@@ -505,7 +699,14 @@ class PackageManifest:
             raise PackagingError(
                 f"Manifest '{self.name}' cannot both provide and require: {sorted(overlap)}."
             )
-        self.config_keys = _validate_names(config_keys, f"Manifest '{self.name}' config_keys")
+        self.config_keys = self._validate_string_mapping(
+            _config_key_mapping(
+                config_keys,
+                f"Manifest '{self.name}' config_keys",
+                htypes.get_type_as_string(Any),
+            ),
+            "config_keys",
+        )
         known_targets = set(self.provides) | set(self.requires) | set(self.config_keys)
         self.dependencies = _validate_dependency_edges(
             f"Manifest '{self.name}'", self.provides, known_targets, dependencies
@@ -540,7 +741,7 @@ class PackageManifest:
             "dependencies": {
                 node_name: list(targets) for node_name, targets in self.dependencies.items()
             },
-            "config_keys": list(self.config_keys),
+            "config_keys": dict(self.config_keys),
         }
 
     @classmethod
@@ -704,32 +905,138 @@ class PackageConflict:
         )
 
 
+def _provided_node_problem(
+    package: "NodePackage | PackageManifest",
+    node_name: str,
+    fn_graph: "graph.FunctionGraph",
+    installed: bool,
+) -> ValidationProblem | None:
+    """Checks one provided node against the host graph.
+
+    :param package: The package or manifest being validated.
+    :param node_name: Name of the provided node.
+    :param fn_graph: The host graph.
+    :param installed: Whether the host graph should already implement the node.
+    :return: The problem found, or None.
+    """
+    provided_type = package.provides[node_name]
+    host_node = fn_graph.nodes.get(node_name)
+    computed = host_node is not None and not host_node.user_defined
+    if installed:
+        if not computed:
+            return ValidationProblem(
+                "missing_node",
+                node_name,
+                f"Package '{package.name}' provides '{node_name}', which the host graph does "
+                "not compute. Add the module that implements it to the driver.",
+            )
+        if not _types_compatible(provided_type, host_node.type, fn_graph):
+            return ValidationProblem(
+                "node_mismatch",
+                node_name,
+                f"Package '{package.name}' provides '{node_name}' with type "
+                f"{_render_type(provided_type)}, but the host graph implements it with type "
+                f"{_render_type(host_node.type)}.",
+            )
+        implemented = sorted(_required_inputs(host_node))
+        declared = list(package.dependencies[node_name])
+        if implemented != declared:
+            return ValidationProblem(
+                "node_mismatch",
+                node_name,
+                f"Package '{package.name}' provides '{node_name}' with dependencies {declared}, "
+                f"but the host graph implements it with dependencies {implemented}.",
+            )
+        return None
+    if computed:
+        return ValidationProblem(
+            "node_collision",
+            node_name,
+            f"Package '{package.name}' provides '{node_name}', "
+            "which the host graph already computes.",
+        )
+    if host_node is not None and not _types_compatible(host_node.type, provided_type, fn_graph):
+        return ValidationProblem(
+            "dependency_type_mismatch",
+            node_name,
+            f"Package '{package.name}' provides '{node_name}' with type "
+            f"{_render_type(provided_type)}, but the host expects "
+            f"{_render_type(host_node.type)}.",
+        )
+    return None
+
+
+def _config_value_problem(
+    package: "NodePackage | PackageManifest",
+    key: str,
+    expected_type: Any,
+    fn_graph: "graph.FunctionGraph",
+) -> ValidationProblem | None:
+    """Checks the configuration value a host supplies for a package.
+
+    :param package: The package or manifest being validated.
+    :param key: The configuration key, which the host configuration must contain.
+    :param expected_type: The type the package expects, possibly rendered.
+    :param fn_graph: The host graph.
+    :return: The problem found, or None.
+    """
+    value = fn_graph.config[key]
+    if _config_value_matches(expected_type, value, fn_graph):
+        return None
+    return ValidationProblem(
+        "config_type_mismatch",
+        key,
+        f"Package '{package.name}' expects configuration key '{key}' with type "
+        f"{_render_type(expected_type)}, but the host configuration supplies a value of type "
+        f"{_render_type(type(value))}.",
+    )
+
+
 def validate_package(
-    package: NodePackage, fn_graph: "graph.FunctionGraph", minimum_version: int = 1
+    package: "NodePackage | PackageManifest",
+    fn_graph: "graph.FunctionGraph",
+    minimum_version: int = 1,
+    *,
+    installed: bool = False,
 ) -> ValidationReport:
     """Validates a package for compatibility against a host dataflow's graph.
 
     The graph is the one a built driver exposes as ``Driver.graph``. A required
     dependency is satisfied by a host node whose output type can be consumed where the
-    package's expected type is declared, or by a configuration entry of the same name.
-    A provided node may share a name with a host input node if its output type is
-    acceptable to the host, but may not collide with a computed host node.
+    package's expected type is declared, or by a configuration entry of the same name
+    whose value has the expected type.
 
-    :param package: The package to validate.
+    By default the graph is treated as a host the package could be added to. A provided
+    node may then share a name with a host input node if its output type is acceptable to
+    the host, but may not collide with a computed host node. With ``installed=True`` the
+    graph is expected to include the module implementing the package, so every provided
+    node must be computed by it with the declared type and dependencies. This is the
+    check ``Builder.with_packages(...)`` runs.
+
+    An imported manifest can be validated directly. It names its types rather than
+    holding them, so a type that cannot be compared by name is accepted here and left to
+    Hamilton's own check when the implementing module is added.
+
+    :param package: The package, or imported manifest, to validate.
     :param fn_graph: The driver's built internal graph, i.e. ``Driver.graph``.
     :param minimum_version: The minimum package version the host accepts. Must be an
         integer of at least 1.
+    :param installed: Whether the graph should already implement the package.
     :return: A report with one problem per incompatibility; empty problems if the
         package is compatible.
     """
-    if not isinstance(package, NodePackage):
-        raise PackagingError(f"validate_package expects a NodePackage, got {type(package)}.")
+    if not isinstance(package, (NodePackage, PackageManifest)):
+        raise PackagingError(
+            f"validate_package expects a NodePackage or PackageManifest, got {type(package)}."
+        )
     if not isinstance(fn_graph, graph.FunctionGraph):
         raise PackagingError(
             "validate_package expects the driver's built internal graph (Driver.graph), "
             f"a FunctionGraph -- got {type(fn_graph)}."
         )
     _validate_version(minimum_version, "minimum_version")
+    if not isinstance(installed, bool):
+        raise PackagingError(f"installed must be a boolean, got {type(installed)}.")
     problems = []
     if package.version < minimum_version:
         problems.append(
@@ -740,32 +1047,11 @@ def validate_package(
                 f"but the host requires at least {minimum_version}.",
             )
         )
-    for node_name, provided_type in package.provides.items():
-        if node_name not in fn_graph.nodes:
-            continue
-        host_node = fn_graph.nodes[node_name]
-        if host_node.user_defined:
-            if not _produced_satisfies(host_node.type, provided_type):
-                problems.append(
-                    ValidationProblem(
-                        "dependency_type_mismatch",
-                        node_name,
-                        f"Package '{package.name}' provides '{node_name}' with type "
-                        f"{htypes.get_type_as_string(provided_type)}, but the host expects "
-                        f"{htypes.get_type_as_string(host_node.type)}.",
-                    )
-                )
-        else:
-            problems.append(
-                ValidationProblem(
-                    "node_collision",
-                    node_name,
-                    f"Package '{package.name}' provides '{node_name}', "
-                    "which the host graph already computes.",
-                )
-            )
+    for node_name in package.provides:
+        problems.append(_provided_node_problem(package, node_name, fn_graph, installed))
     for dep_name, expected_type in package.requires.items():
         if dep_name in fn_graph.config:
+            problems.append(_config_value_problem(package, dep_name, expected_type, fn_graph))
             continue
         if dep_name not in fn_graph.nodes:
             problems.append(
@@ -778,27 +1064,29 @@ def validate_package(
             )
             continue
         produced_type = fn_graph.nodes[dep_name].type
-        if not _produced_satisfies(expected_type, produced_type):
+        if not _types_compatible(expected_type, produced_type, fn_graph):
             problems.append(
                 ValidationProblem(
                     "dependency_type_mismatch",
                     dep_name,
                     f"Package '{package.name}' requires '{dep_name}' with type "
-                    f"{htypes.get_type_as_string(expected_type)}, but the host produces "
-                    f"{htypes.get_type_as_string(produced_type)}.",
+                    f"{_render_type(expected_type)}, but the host produces "
+                    f"{_render_type(produced_type)}.",
                 )
             )
-    for config_key in package.config_keys:
-        if config_key not in fn_graph.config:
-            problems.append(
-                ValidationProblem(
-                    "config_requirement_missing",
-                    config_key,
-                    f"Package '{package.name}' needs configuration key '{config_key}', "
-                    "which the host configuration does not supply.",
-                )
+    for config_key, expected_type in package.config_keys.items():
+        if config_key in fn_graph.config:
+            problems.append(_config_value_problem(package, config_key, expected_type, fn_graph))
+            continue
+        problems.append(
+            ValidationProblem(
+                "config_requirement_missing",
+                config_key,
+                f"Package '{package.name}' needs configuration key '{config_key}', "
+                "which the host configuration does not supply.",
             )
-    return ValidationReport(package.name, problems)
+        )
+    return ValidationReport(package.name, [p for p in problems if p is not None])
 
 
 def _cross_requirement_conflicts(
@@ -837,10 +1125,11 @@ def find_conflicts(first: NodePackage, second: NodePackage) -> list[PackageConfl
     """Detects conflicts between two packages.
 
     Two packages may provide identically named nodes only when the output types are
-    interchangeable in both directions and the recorded dependency names agree. When
-    one package provides a node another requires, the provided output type must be
-    consumable where the expected type is declared. When both packages require the
-    same external dependency, the expected types must be identical.
+    identical and the recorded dependency names agree. When one package provides a node
+    another requires, the provided output type must be consumable where the expected type
+    is declared. When both packages require the same external dependency, the expected
+    types must be identical. The same holds for configuration keys, except that a key
+    with an unspecified type agrees with any other.
 
     :param first: One package.
     :param second: The other package.
@@ -854,7 +1143,7 @@ def find_conflicts(first: NodePackage, second: NodePackage) -> list[PackageConfl
     for node_name in sorted(set(first.provides) & set(second.provides)):
         first_type = first.provides[node_name]
         second_type = second.provides[node_name]
-        if not _mutually_compatible(first_type, second_type):
+        if first_type != second_type:
             conflicts.append(
                 PackageConflict(
                     first.name,
@@ -862,7 +1151,7 @@ def find_conflicts(first: NodePackage, second: NodePackage) -> list[PackageConfl
                     "duplicate_node",
                     node_name,
                     f"Packages '{first.name}' and '{second.name}' both provide '{node_name}' "
-                    f"with incompatible types {htypes.get_type_as_string(first_type)} and "
+                    f"with different types {htypes.get_type_as_string(first_type)} and "
                     f"{htypes.get_type_as_string(second_type)}.",
                 )
             )
@@ -893,6 +1182,22 @@ def find_conflicts(first: NodePackage, second: NodePackage) -> list[PackageConfl
                     f"{htypes.get_type_as_string(second.requires[dep_name])}.",
                 )
             )
+    for key in sorted(set(first.config_keys) & set(second.config_keys)):
+        first_type = first.config_keys[key]
+        second_type = second.config_keys[key]
+        if Any not in (first_type, second_type) and first_type != second_type:
+            conflicts.append(
+                PackageConflict(
+                    first.name,
+                    second.name,
+                    "config_disagreement",
+                    key,
+                    f"Packages '{first.name}' and '{second.name}' both need configuration key "
+                    f"'{key}' but expect different types "
+                    f"{htypes.get_type_as_string(first_type)} and "
+                    f"{htypes.get_type_as_string(second_type)}.",
+                )
+            )
     return conflicts
 
 
@@ -918,7 +1223,7 @@ def compose_packages(
     composition either fails with the complete set of conflicts or succeeds with a
     result that is identical for any ordering of the input packages. Requirements
     satisfied by another package's provided nodes become internal edges of the
-    composed package.
+    composed package, and composition fails if those edges form a cycle.
 
     :param packages: The packages to compose. Must contain at least one package.
     :param name: Name for the composed package.
@@ -943,18 +1248,20 @@ def compose_packages(
     provides = {}
     dependencies = {}
     requires = {}
-    config_keys = set()
+    config_keys = {}
     for package in materialized:
         provides.update(package.provides)
         dependencies.update(package.dependencies)
         requires.update(package.requires)
-        config_keys.update(package.config_keys)
+        for key, expected_type in package.config_keys.items():
+            if config_keys.get(key, Any) == Any:
+                config_keys[key] = expected_type
     external_requires = {
         dep_name: expected_type
         for dep_name, expected_type in requires.items()
         if dep_name not in provides
     }
-    return NodePackage(
+    composed = NodePackage(
         name,
         version=version if version is not None else max(p.version for p in materialized),
         provides=provides,
@@ -962,17 +1269,19 @@ def compose_packages(
         dependencies=dependencies,
         config_keys=config_keys,
     )
+    composed.dependency_order()  # raises if the merged edges form a cycle
+    return composed
 
 
 def _mapping_diff(
-    old: Mapping[str, str], new: Mapping[str, str]
-) -> tuple[dict[str, str], dict[str, str], dict[str, tuple[str, str]]]:
+    old: Mapping[str, Any], new: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, tuple[Any, Any]]]:
     """Computes the added, removed, and changed entries between two sorted mappings.
 
     :param old: The mapping from the older manifest.
     :param new: The mapping from the newer manifest.
     :return: Added entries, removed entries, and changed entries as name to
-        (old rendering, new rendering).
+        (old value, new value).
     """
     added = {name: new[name] for name in sorted(set(new) - set(old))}
     removed = {name: old[name] for name in sorted(set(old) - set(new))}
@@ -1007,8 +1316,13 @@ class ManifestDiff:
         self.added_requirements, self.removed_requirements, self.changed_requirements = (
             _mapping_diff(old.requires, new.requires)
         )
-        self.added_config_keys = tuple(sorted(set(new.config_keys) - set(old.config_keys)))
-        self.removed_config_keys = tuple(sorted(set(old.config_keys) - set(new.config_keys)))
+        # edges of added and removed nodes are implied by the node entries above
+        _, _, self.changed_dependencies = _mapping_diff(old.dependencies, new.dependencies)
+        added_config, removed_config, self.changed_config_keys = _mapping_diff(
+            old.config_keys, new.config_keys
+        )
+        self.added_config_keys = tuple(added_config)
+        self.removed_config_keys = tuple(removed_config)
 
     @property
     def has_changes(self) -> bool:
@@ -1021,8 +1335,10 @@ class ManifestDiff:
                 self.added_requirements,
                 self.removed_requirements,
                 self.changed_requirements,
+                self.changed_dependencies,
                 self.added_config_keys,
                 self.removed_config_keys,
+                self.changed_config_keys,
             ]
         )
 

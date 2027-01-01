@@ -11,6 +11,69 @@ for compatibility against a host dataflow's graph, detect conflicts against othe
 packages, and compose deterministically into larger packages. Packages supplied with
 ``Builder.with_packages(...)`` are enforced when the driver is built.
 
+Sharing nodes between projects
+------------------------------
+
+A package is a contract, not an implementation. The functions are still distributed as a
+Hamilton module, for example in a Python library; the manifest travels with it and tells
+the receiving project what the module provides and needs.
+
+The publishing project extracts the contract from a driver and exports it:
+
+.. code-block:: python
+
+    # increments.py, the module being shared
+    def add_one(number: int) -> int:
+        return number + 1
+
+.. code-block:: python
+
+    from hamilton import driver
+    from hamilton.packaging import NodePackage, export_package
+
+    import increments
+    import publisher_sources  # defines `number`
+
+    dr = driver.Builder().with_modules(publisher_sources, increments).build()
+    package = NodePackage.from_graph(dr.graph, ["add_one"], "increments", version=2)
+    export_package(package, "increments.json")
+
+The receiving project first checks the contract against its own dataflow. This needs only
+the manifest, not the module:
+
+.. code-block:: python
+
+    from hamilton import driver
+    from hamilton.packaging import import_manifest, validate_package
+
+    import host_sources  # defines its own `number`
+
+    manifest = import_manifest("increments.json")
+    host = driver.Builder().with_modules(host_sources).build()
+    print(validate_package(manifest, host.graph, minimum_version=2))
+
+It then adds the module, which supplies the nodes, and registers the manifest, which makes
+the build fail if the module and the contract ever drift apart:
+
+.. code-block:: python
+
+    import increments
+
+    dr = (
+        driver.Builder()
+        .with_modules(host_sources, increments)
+        .with_packages(manifest)
+        .build()
+    )
+    dr.execute(["add_one"])
+
+Registering a package without its module fails with a ``missing_node`` problem.
+
+A manifest names its types rather than holding them. Builtin types, ``typing`` generics,
+and unions of them are checked in full, and other classes are compared by name along the
+host type's base classes. A type that cannot be decided that way is accepted by
+``validate_package``; Hamilton checks the real annotations once the module is added.
+
 NodePackage
 -----------
 
@@ -73,9 +136,10 @@ Driver integration
 
 Packages integrate with the driver lifecycle:
 
-* ``Builder.with_packages(*node_packages)`` declares the packages a dataflow must be
-  compatible with.
-* Building a driver validates its graph against every declared package, raising
-  :class:`hamilton.packaging.PackageValidationError` when one is incompatible.
+* ``Builder.with_packages(*node_packages)`` declares the packages, or imported manifests,
+  a dataflow must implement. It does not add nodes; supply the implementing modules with
+  ``Builder.with_modules(...)``.
+* Building a driver checks that its graph implements every declared package, raising
+  :class:`hamilton.packaging.PackageValidationError` when it does not.
 * ``Driver.list_packages()`` returns the declared packages and
   ``Driver.validate_packages()`` returns one report per package.

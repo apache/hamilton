@@ -22,8 +22,9 @@ import sys
 import typing
 
 import pytest
+import typing_extensions
 
-from hamilton import ad_hoc_utils, async_driver, driver, htypes
+from hamilton import ad_hoc_utils, async_driver, driver, htypes, lifecycle
 from hamilton import function_modifiers as fm
 
 try:
@@ -131,6 +132,39 @@ def _build_driver(*fns, config=None):
     return driver.Builder().with_modules(module).with_config(config or {}).build()
 
 
+def _source(name, returns):
+    """Creates a parameterless node function that returns an instance of its type."""
+
+    def fn():
+        return returns()
+
+    fn.__name__ = name
+    fn.__annotations__ = {"return": returns}
+    return fn
+
+
+def _consumer(name, dependency, type_, returns=int):
+    """Creates a node function adding one to a single dependency of the given type."""
+    namespace = {}
+    exec(f"def {name}({dependency}): return {dependency} + 1", namespace)
+    fn = namespace[name]
+    fn.__annotations__ = {dependency: type_, "return": returns}
+    return fn
+
+
+def _with_manifest(package):
+    """Returns the package alongside its manifest, as read back from JSON."""
+    return [package, PackageManifest.from_json(package.manifest().to_json())]
+
+
+class _Base:
+    pass
+
+
+class _Derived(_Base):
+    pass
+
+
 def _simple_package(name="pkg", **overrides):
     kwargs = dict(
         version=1,
@@ -170,7 +204,7 @@ class TestNodePackageConstructor:
             "provides": {},
             "requires": {},
             "dependencies": {},
-            "config_keys": [],
+            "config_keys": {},
         }
 
     def test_attributes_exposed(self):
@@ -375,10 +409,64 @@ class TestFromGraph:
         assert set(package.requires) == {"base_int"}
         assert set(package.dependencies["scaled"]) == {"base_int", "factor"}
 
-    def test_requirement_typed_by_producing_node(self):
+    def test_requirement_typed_by_consuming_node(self):
         dr = _build_driver(flag_node, from_flag)
         package = NodePackage.from_graph(dr.graph, ["from_flag"], "p")
-        assert package.requires["flag_node"] is bool
+        assert package.requires["flag_node"] is int
+        host = _build_driver(_source("flag_node", int))
+        assert validate_package(package, host.graph).is_valid
+
+    @pytest.mark.parametrize(
+        ("produced", "first", "second", "expected"),
+        [
+            (bool, int, bool, bool),
+            (bool, int, typing.Any, int),
+            (int, int | str, int, int),
+            (list[int], list, list[int], list[int]),
+            (typing.Any, typing.Any, typing.Any, typing.Any),
+            # neither consumer's type satisfies the other, so the producer's is used
+            (int, int | str, int | float, int),
+        ],
+    )
+    def test_requirement_satisfies_every_consumer(self, produced, first, second, expected):
+        for left, right in [(first, second), (second, first)]:
+            dr = _build_driver(
+                _source("shared", produced),
+                _consumer("consumer_a", "shared", left),
+                _consumer("consumer_b", "shared", right),
+            )
+            package = NodePackage.from_graph(dr.graph, ["consumer_a", "consumer_b"], "p")
+            assert package.requires == {"shared": expected}
+
+    def test_requirement_ignores_unselected_consumers(self):
+        dr = _build_driver(
+            _source("shared", bool),
+            _consumer("consumer_a", "shared", int),
+            _consumer("consumer_b", "shared", bool),
+        )
+        package = NodePackage.from_graph(dr.graph, ["consumer_a"], "p")
+        assert package.requires == {"shared": int}
+
+    def test_irreconcilable_consumers_rejected(self):
+        dr = _build_driver(
+            _source("shared", typing.Any),
+            _consumer("consumer_a", "shared", int),
+            _consumer("consumer_b", "shared", str),
+        )
+        with pytest.raises(PackagingError, match="shared"):
+            NodePackage.from_graph(dr.graph, ["consumer_a", "consumer_b"], "p")
+
+    def test_type_alias_requirement_unwrapped(self):
+        alias = typing_extensions.TypeAliasType("alias", int)
+        dr = _build_driver(_consumer("consumer_a", "shared", alias))
+        package = NodePackage.from_graph(dr.graph, ["consumer_a"], "p")
+        assert package.requires == {"shared": int}
+
+    def test_config_dependency_keeps_its_type(self):
+        dr = _build_driver(base_int, scaled, config={"factor": 2})
+        package = NodePackage.from_graph(dr.graph, ["scaled"], "p")
+        assert package.config_keys == {"factor": int}
+        assert package.manifest().to_dict()["config_keys"] == {"factor": "int"}
 
     def test_config_key_edge_survives_manifest_round_trip(self):
         dr = _build_driver(base_int, scaled, config={"factor": 2})
@@ -498,11 +586,16 @@ class TestManifest:
         assert list(data["requires"]) == sorted(data["requires"])
         assert list(data["dependencies"]) == sorted(data["dependencies"])
         assert data["dependencies"]["mid"] == sorted(data["dependencies"]["mid"])
-        assert data["config_keys"] == sorted(data["config_keys"])
+        assert list(data["config_keys"]) == sorted(data["config_keys"])
 
     def test_json_round_trip(self):
         manifest = _simple_package().manifest()
         assert json.loads(manifest.to_json()) == manifest.to_dict()
+
+    def test_json_is_sorted_and_indented(self):
+        lines = _simple_package().manifest().to_json().splitlines()
+        keys = [line.split('"')[1] for line in lines if line.startswith('  "')]
+        assert keys == sorted(MANIFEST_FIELDS)
 
     def test_from_dict_round_trip(self):
         manifest = _simple_package().manifest()
@@ -675,7 +768,7 @@ class TestExportImport:
         manifest = import_manifest(path)
         assert manifest.name == "hand"
         assert manifest.version == 2
-        assert manifest.to_dict() == data
+        assert manifest.to_dict() == {**data, "config_keys": {"cfg": "Any"}}
 
 
 class TestValidatePackage:
@@ -835,11 +928,119 @@ class TestValidatePackage:
         report = validate_package(package, dr.graph)
         assert report.is_valid is True
 
-    def test_config_satisfies_requirement_regardless_of_type(self):
+    def test_config_value_checked_against_requirement_type(self):
         dr = _build_driver(base_int, scaled, config={"factor": 2})
-        package = NodePackage("p", requires={"factor": str})
-        report = validate_package(package, dr.graph)
-        assert report.is_valid is True
+        for package in _with_manifest(NodePackage("p", requires={"factor": str})):
+            (problem,) = validate_package(package, dr.graph).problems
+            assert (problem.category, problem.name) == ("config_type_mismatch", "factor")
+
+    def test_config_value_checked_against_config_key_type(self):
+        source = _build_driver(base_int, scaled, config={"factor": 2})
+        extracted = NodePackage.from_graph(source.graph, ["scaled"], "p")
+        for package in _with_manifest(extracted):
+            bad_host = _build_driver(base_int, config={"factor": "text"})
+            (problem,) = validate_package(package, bad_host.graph).problems
+            assert (problem.category, problem.name) == ("config_type_mismatch", "factor")
+            for accepted in (7, True, None):  # the driver accepts all of these for an int
+                host = _build_driver(base_int, config={"factor": accepted})
+                assert validate_package(package, host.graph).is_valid
+
+    def test_config_value_of_custom_class(self):
+        for package in _with_manifest(NodePackage("p", config_keys={"factor": _Base})):
+            for value, compatible in [(_Derived(), True), (3, False)]:
+                host = _build_driver(base_int, config={"factor": value})
+                assert validate_package(package, host.graph).is_valid is compatible
+
+    def test_config_key_without_type_accepts_any_value(self):
+        dr = _build_driver(base_int, config={"factor": "text"})
+        for package in _with_manifest(NodePackage("p", config_keys=["factor"])):
+            assert validate_package(package, dr.graph).is_valid
+
+    def test_host_adapter_decides_type_compatibility(self):
+        class AcceptEverything(lifecycle.EdgeConnectionHook):
+            def check_edge_types_match(self, type_from, type_to, **kwargs):
+                return True
+
+            def validate_input(self, node_type, input_value, **kwargs):
+                return True
+
+        package = NodePackage("p", requires={"base_int": str}, config_keys={"factor": int})
+        module = ad_hoc_utils.create_temporary_module(base_int)
+        builder = driver.Builder().with_modules(module).with_config({"factor": "text"})
+        assert {p.name for p in validate_package(package, builder.build().graph).problems} == {
+            "base_int",
+            "factor",
+        }
+        dr = builder.copy().with_adapters(AcceptEverything()).build()
+        assert validate_package(package, dr.graph).is_valid
+
+    @pytest.mark.parametrize(
+        ("expected", "produced", "compatible"),
+        [
+            (int, bool, True),
+            (bool, int, False),
+            (int, typing.Any, True),
+            (typing.Any, int, True),
+            (int | None, int, True),
+            (int | None, str, False),
+            (typing.Optional[int], int, True),  # noqa: UP045
+            (list[int], list[int], True),
+            (list[int], list[str], False),
+            (dict[str, typing.Any], int, False),
+            (_Base, _Derived, True),
+            (_Derived, _Base, False),
+            (_Base, int, False),
+            (_Base, htypes.Parallelizable[_Derived], True),
+            # the rendering does not carry enough to rule these out
+            (_Base | None, int, True),
+            (typing.Literal["a"], str, True),
+        ],
+    )
+    def test_manifest_requirement_types(self, expected, produced, compatible):
+        dr = _build_driver(_source("upstream", produced))
+        manifest = NodePackage("p", requires={"upstream": expected}).manifest()
+        assert validate_package(manifest, dr.graph).is_valid is compatible
+
+    def test_manifest_provided_types(self):
+        dr = _build_driver(needs_input)
+        for provided, compatible in [(bool, True), (str, False), (_Base, True)]:
+            manifest = NodePackage("p", provides={"external_num": provided}).manifest()
+            assert validate_package(manifest, dr.graph).is_valid is compatible
+
+    def test_installed_must_be_boolean(self):
+        dr = _build_driver(base_int)
+        with pytest.raises(PackagingError):
+            validate_package(NodePackage("p"), dr.graph, installed="yes")
+
+    def test_installed_requires_matching_implementation(self):
+        source = _build_driver(base_int, doubled)
+        extracted = NodePackage.from_graph(source.graph, ["doubled"], "p")
+        hosts = {
+            None: _build_driver(base_int, doubled),
+            "missing_node": _build_driver(base_int),
+            "type": _build_driver(base_int, _consumer("doubled", "base_int", int, returns=str)),
+            "edges": _build_driver(base_int, _consumer("doubled", "other", int)),
+        }
+        for package in _with_manifest(extracted):
+            found = {
+                label: [
+                    (p.category, p.name)
+                    for p in validate_package(package, host.graph, installed=True).problems
+                ]
+                for label, host in hosts.items()
+            }
+            assert found == {
+                None: [],
+                "missing_node": [("missing_node", "doubled")],
+                "type": [("node_mismatch", "doubled")],
+                "edges": [("node_mismatch", "doubled")],
+            }
+
+    def test_installed_node_cannot_be_a_host_input(self):
+        dr = _build_driver(needs_input)
+        package = NodePackage("p", provides={"external_num": int})
+        (problem,) = validate_package(package, dr.graph, installed=True).problems
+        assert problem.category == "missing_node"
 
     def test_mixed_problems_aggregate(self):
         dr = _build_driver(base_int, scaled, config={"factor": 2})
@@ -909,6 +1110,9 @@ class TestValidatePackage:
             "dependency_type_mismatch",
             "missing_dependency",
             "config_requirement_missing",
+            "config_type_mismatch",
+            "missing_node",
+            "node_mismatch",
         }
 
 
@@ -1011,6 +1215,7 @@ class TestConflictObjects:
             "duplicate_node",
             "requirement_mismatch",
             "requirement_disagreement",
+            "config_disagreement",
         }
 
 
@@ -1047,6 +1252,23 @@ class TestFindConflicts:
         for left, right in [(first, second), (second, first)]:
             found = {(c.category, c.name) for c in find_conflicts(left, right)}
             assert ("duplicate_node", "x") in found
+
+    @pytest.mark.parametrize(("first_type", "second_type"), [(int, typing.Any), (list, list[int])])
+    def test_duplicate_node_ambiguous_type_conflicts(self, first_type, second_type):
+        first = NodePackage("a", provides={"x": first_type})
+        second = NodePackage("b", provides={"x": second_type})
+        for left, right in [(first, second), (second, first)]:
+            (conflict,) = find_conflicts(left, right)
+            assert (conflict.category, conflict.name) == ("duplicate_node", "x")
+            with pytest.raises(PackageConflictError):
+                compose_packages([left, right], "combined")
+
+    def test_config_type_disagreement(self):
+        first = NodePackage("a", config_keys={"cfg": int})
+        second = NodePackage("b", config_keys={"cfg": str})
+        for left, right in [(first, second), (second, first)]:
+            (conflict,) = find_conflicts(left, right)
+            assert (conflict.category, conflict.name) == ("config_disagreement", "cfg")
 
     def test_duplicate_node_dependency_disagreement(self):
         first = NodePackage("a", provides={"x": int, "up": int}, dependencies={"x": ["up"]})
@@ -1123,6 +1345,30 @@ class TestComposePackages:
     def test_non_package_entry_rejected(self):
         with pytest.raises(PackagingError):
             compose_packages([NodePackage("a"), 3], "combined")
+
+    def test_single_non_package_entry_rejected(self):
+        # a lone member is never compared pairwise, so only the member check can reject it
+        with pytest.raises(PackagingError, match="compose_packages expects"):
+            compose_packages([3], "combined")
+
+    def test_cycle_across_packages_rejected(self):
+        first = NodePackage(
+            "first", provides={"a": int}, requires={"b": int}, dependencies={"a": ["b"]}
+        )
+        second = NodePackage(
+            "second", provides={"b": int}, requires={"a": int}, dependencies={"b": ["a"]}
+        )
+        assert first.dependency_order() == ["a"]
+        assert second.dependency_order() == ["b"]
+        for members in ([first, second], [second, first]):
+            with pytest.raises(PackagingError, match="cycle"):
+                compose_packages(members, "combined")
+
+    def test_typed_config_key_wins_over_unspecified(self):
+        typed = NodePackage("a", config_keys={"cfg": int})
+        untyped = NodePackage("b", config_keys=["cfg"])
+        for members in ([typed, untyped], [untyped, typed]):
+            assert compose_packages(members, "combined").config_keys == {"cfg": int}
 
     def test_bad_name_rejected(self):
         with pytest.raises(PackagingError):
@@ -1335,6 +1581,26 @@ class TestManifestDiff:
         diff = diff_manifests(old, new)
         assert set(diff.added_config_keys) == {"other"}
         assert set(diff.removed_config_keys) == {"cfg"}
+
+    def test_edge_only_change(self):
+        types_ = {"a": int, "b": int}
+        old = self._manifest(provides=types_, dependencies={"a": ["b"]})
+        new = self._manifest(provides=types_, dependencies={"b": ["a"]})
+        assert old.dependency_order() != new.dependency_order()
+        diff = diff_manifests(old, new)
+        assert diff.changed_dependencies == {"a": (("b",), ()), "b": ((), ("a",))}
+        assert diff.changed_nodes == {}
+        assert diff.has_changes is True
+        assert diff_manifests(old, old).changed_dependencies == {}
+
+    def test_config_type_only_change(self):
+        old = self._manifest(config_keys={"cfg": int})
+        new = self._manifest(config_keys={"cfg": str})
+        diff = diff_manifests(old, new)
+        assert diff.changed_config_keys == {"cfg": ("int", "str")}
+        assert not diff.added_config_keys
+        assert not diff.removed_config_keys
+        assert diff.has_changes is True
 
     def test_has_changes_is_boolean(self):
         same = diff_manifests(self._manifest(), self._manifest())
@@ -1569,6 +1835,53 @@ class TestDriverIntegration:
         assert set(data["provides"]) == {"doubled", "as_float"}
         assert data["provides"]["doubled"] == htypes.get_type_as_string(int)
         assert manifest.dependency_order() == package.dependency_order()
+
+
+class TestCrossProjectWorkflow:
+    """The publishing project exports a contract; the receiving project adopts it."""
+
+    @pytest.fixture
+    def published(self, tmp_path):
+        """A module of nodes, plus the contract extracted from the project that owns it."""
+        module = ad_hoc_utils.create_temporary_module(_consumer("add_one", "number", int))
+        # the publisher happens to supply a bool, which the receiver need not do
+        own_source = ad_hoc_utils.create_temporary_module(_source("number", bool))
+        publisher = driver.Builder().with_modules(own_source, module).build()
+        package = NodePackage.from_graph(publisher.graph, ["add_one"], "increments", version=2)
+        path = tmp_path / "increments.json"
+        export_package(package, path)
+        return module, path
+
+    def test_export_validate_install_execute(self, published):
+        module, path = published
+        manifest = import_manifest(path)
+        host_module = ad_hoc_utils.create_temporary_module(_source("number", int))
+
+        host = driver.Builder().with_modules(host_module).build()
+        assert validate_package(manifest, host.graph, minimum_version=2).is_valid
+
+        dr = driver.Builder().with_modules(host_module, module).with_packages(manifest).build()
+        assert dr.list_packages() == [manifest]
+        assert [report.is_valid for report in dr.validate_packages()] == [True]
+        assert dr.execute(["add_one"])["add_one"] == 1
+
+    def test_incompatible_host_found_before_install(self, published):
+        _, path = published
+        host = _build_driver(_source("number", str))
+        (problem,) = validate_package(import_manifest(path), host.graph).problems
+        assert (problem.category, problem.name) == ("dependency_type_mismatch", "number")
+
+    def test_registering_without_the_module_fails(self, published):
+        _, path = published
+        host_module = ad_hoc_utils.create_temporary_module(_source("number", int))
+        for builder_cls, build in [
+            (driver.Builder, "build"),
+            (async_driver.Builder, "build_without_init"),
+        ]:
+            builder = builder_cls().with_modules(host_module).with_packages(import_manifest(path))
+            with pytest.raises(PackageValidationError) as e:
+                getattr(builder, build)()
+            assert [p.category for p in e.value.report.problems] == ["missing_node"]
 
 
 class TestRemainingSurface:
