@@ -1,0 +1,12 @@
+{
+  "schema": "1.0",
+  "use_case_tags": [
+    "finance",
+    "financial reporting",
+    "budget variance",
+    "data analysis"
+  ],
+  "secondary_tags": {
+    "language": "English"
+  }
+}
