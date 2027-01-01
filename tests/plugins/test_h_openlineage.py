@@ -19,6 +19,7 @@ import json
 import logging
 import sqlite3
 import warnings
+from contextlib import closing
 
 import pandas as pd
 import pytest
@@ -683,13 +684,24 @@ def test_invalid_sql_dataset_identity_fails_at_construction():
         ("daily revenue", None, "daily revenue"),
         ("SELECTED_ROWS", "SELECTED_ROWS", None),
         ("SELECT results", "SELECT results", None),
+        ("SELECT * FROM orders", "SELECT * FROM orders", None),
+        (
+            "INSERT INTO report SELECT * FROM orders",
+            "INSERT INTO report SELECT * FROM orders",
+            None,
+        ),
+        (
+            "insert into report select * from orders",
+            None,
+            "insert into report select * from orders",
+        ),
     ],
 )
 def test_written_table_names_are_emitted_as_tables(tmp_path, table, query, table_name):
     inputs = {**legacy_inputs(tmp_path), "revenue_table": table}
     result, events = run_with_lineage(tmp_path, "ns", inputs, sql_dataset_identity="datasource")
     metadata = result["saved_revenue"]["sql_metadata"]
-    # the 1.0.0 query/table_name filing is kept; operation marks the name as the table written
+    # Preserve the 1.0.0 query/table_name filing for legacy consumers.
     assert (metadata["query"], metadata["table_name"], metadata["operation"]) == (
         query,
         table_name,
@@ -699,7 +711,10 @@ def test_written_table_names_are_emitted_as_tables(tmp_path, table, query, table
         (f"sqlite://{(tmp_path / 'warehouse.db').resolve().as_posix()}", table)
     ]
     (write,) = (e for e in events if e["eventType"] == "RUNNING" and e.get("outputs"))
+    assert write.get("inputs", []) == []
     assert "sql" not in write["job"]["facets"]  # a table name is not the job's SQL
+    lineage = h_openlineage.sql_datasets(result["saved_revenue"])
+    assert lineage.inputs == [] and lineage.notes == [] and lineage.query is None
 
 
 def test_read_by_a_non_plain_table_name_is_emitted_as_the_table(tmp_path):
@@ -857,9 +872,9 @@ def test_attached_sqlite_database_is_attributed_to_its_own_file(tmp_path):
 requires_polars = pytest.mark.skipif(pl is None, reason="polars is not installed")
 
 
-def polars_database_modules():
+def polars_database_modules(table_name):
     @save_to.database(
-        table_name=value("orders"),
+        table_name=value(table_name),
         connection=source("engine"),
         if_table_exists=value("replace"),
         output_name_="saved_orders",
@@ -867,7 +882,7 @@ def polars_database_modules():
     def orders_to_save(raw_orders: pl.DataFrame) -> pl.DataFrame:
         return raw_orders
 
-    @load_from.database(query=value("SELECT * FROM orders"), connection=source("engine"))
+    @load_from.database(query=value(f"SELECT * FROM {table_name}"), connection=source("engine"))
     def orders_read(orders_df: pl.DataFrame) -> pl.DataFrame:
         return orders_df
 
@@ -877,60 +892,97 @@ def polars_database_modules():
     )
 
 
-def run_polars_database_flow(tmp_path, namespace, **adapter_kwargs):
-    """Writes ``orders`` then reads it back through Polars' database materializers."""
+def run_polars_database_flow(tmp_path, namespace, table_name="orders", **adapter_kwargs):
+    """Writes a table then reads it back through Polars' database materializers."""
     db_path = tmp_path / "shop.db"
     inputs = {
         "engine": create_engine(f"sqlite:///{db_path}"),
         "raw_orders": pl.DataFrame({"id": [1, 2, 3], "amount": [10.0, 5.0, 7.0]}),
     }
-    writer, reader = polars_database_modules()
-    run_with_lineage(
+    writer, reader = polars_database_modules(table_name)
+    saved, _ = run_with_lineage(
         tmp_path, namespace, inputs, module=writer, final_vars=("saved_orders",), **adapter_kwargs
     )
-    result, events = run_with_lineage(
+    _, events = run_with_lineage(
         tmp_path, namespace, inputs, module=reader, final_vars=("orders_read",), **adapter_kwargs
     )
-    return db_path, result, [strip_private(e) for e in events if e["eventType"] == "RUNNING"]
+    running = [strip_private(e) for e in events if e["eventType"] == "RUNNING"]
+    return db_path, saved["saved_orders"], running
 
 
 @requires_polars
-def test_polars_database_datasource_identity_names_the_sqlite_table(tmp_path):
-    db_path, _, (write, read) = run_polars_database_flow(
-        tmp_path, "polars_ns", sql_dataset_identity="datasource"
+@pytest.mark.parametrize(
+    ("table_name", "name"),
+    [
+        ("orders", "orders"),
+        ('main."orders.2026"', "orders.2026"),
+        ('"SELECT * FROM orders"', "SELECT * FROM orders"),
+        ('"INSERT INTO report SELECT * FROM orders"', "INSERT INTO report SELECT * FROM orders"),
+    ],
+)
+def test_polars_database_datasource_identity_names_the_sqlite_table(tmp_path, table_name, name):
+    db_path, written, (write, read) = run_polars_database_flow(
+        tmp_path, "polars_ns", table_name, sql_dataset_identity="datasource"
     )
+    with closing(sqlite3.connect(db_path)) as connection:
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        assert tables.fetchall() == [(name,)]
     namespace = f"sqlite://{db_path.resolve().as_posix()}"
-    assert [(d["namespace"], d["name"]) for d in write["outputs"]] == [(namespace, "orders")]
-    assert [(d["namespace"], d["name"]) for d in read["inputs"]] == [(namespace, "orders")]
-    assert read["job"]["facets"]["sql"]["query"] == "SELECT * FROM orders"
+    assert [(d["namespace"], d["name"]) for d in write["outputs"]] == [(namespace, name)]
+    assert write.get("inputs", []) == []
+    assert "sql" not in write["job"].get("facets", {})
+    lineage = h_openlineage.sql_datasets(written)
+    assert lineage.inputs == [] and lineage.notes == [] and lineage.query is None
+    assert [(d["namespace"], d["name"]) for d in read["inputs"]] == [(namespace, name)]
+    assert read["job"]["facets"]["sql"]["query"] == f"SELECT * FROM {table_name}"
     for dataset in write["outputs"] + read["inputs"]:
         facets = dataset.get("facets", {})
         assert "storage" not in facets
 
 
 @requires_polars
-def test_polars_database_default_identity_keeps_legacy_datasets(tmp_path):
+@pytest.mark.parametrize("table_name", ["orders", '"INSERT INTO report SELECT * FROM orders"'])
+def test_polars_database_default_identity_keeps_legacy_datasets(tmp_path, table_name):
     """Pinned to ``main``'s datasets: file metadata still wins over the SQL metadata.
 
     Only the ``FutureWarning`` is new, since the metadata now carries ``sql_metadata``.
     """
     with pytest.warns(FutureWarning, match="sql_dataset_identity='datasource'"):
-        _, _, (write, read) = run_polars_database_flow(tmp_path, "polars_legacy_ns")
+        _, _, (write, read) = run_polars_database_flow(tmp_path, "polars_legacy_ns", table_name)
     assert (read["inputs"][0]["namespace"], read["inputs"][0]["name"]) == (
         "polars_legacy_ns",
         "orders_read.load_data.orders_df",
     )
     assert set(read["inputs"][0]["facets"]) == {"storage", "dataSource", "schema"}
     assert read["inputs"][0]["facets"]["storage"]["storageLayer"] == "FileSystem"
-    assert read["inputs"][0]["facets"]["dataSource"]["uri"] == "SELECT * FROM orders"
+    assert read["inputs"][0]["facets"]["dataSource"]["uri"] == f"SELECT * FROM {table_name}"
     assert "sql" not in read["job"]["facets"]
     assert (write["outputs"][0]["namespace"], write["outputs"][0]["name"]) == (
         "polars_legacy_ns",
-        "orders",
+        table_name,
     )
     assert set(write["outputs"][0]["facets"]) == {"storage", "dataSource", "schema"}
     assert write["outputs"][0]["facets"]["storage"]["storageLayer"] == "FileSystem"
-    assert write["outputs"][0]["facets"]["dataSource"]["uri"] == "orders"
+    assert write["outputs"][0]["facets"]["dataSource"]["uri"] == table_name
+
+
+@requires_polars
+def test_polars_database_literal_target_in_unknown_attached_file_is_omitted(tmp_path):
+    name = "INSERT INTO report SELECT * FROM orders"
+    engine = create_engine(f"sqlite:///{tmp_path / 'main.db'}")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ATTACH DATABASE ? AS reporting", (str(tmp_path / "other.db"),))
+        written = polars_post.PolarsDatabaseWriter(
+            table_name=f'reporting."{name}"', connection=connection
+        ).save_data(pl.DataFrame({"id": [1]}))
+        assert connection.exec_driver_sql(
+            "SELECT name FROM reporting.sqlite_master WHERE type = 'table'"
+        ).scalars().all() == [name]
+
+    lineage = h_openlineage.sql_datasets(written)
+    assert lineage.outputs == []
+    assert lineage.inputs == [] and lineage.query is None
+    assert any("Cannot tell which file SQLite database 'reporting' is" in n for n in lineage.notes)
 
 
 @requires_polars

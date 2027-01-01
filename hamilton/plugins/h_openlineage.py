@@ -135,14 +135,14 @@ def sql_datasets(
     Queries are parsed with ``openlineage-sql``; every physical table read appears in ``inputs``
     and every table written in ``outputs`` (aliases and common table expressions are not tables).
     A bare table name is placed by ``operation`` (``read``/``write``), taken from the metadata
-    unless given here. What a write names is its table when it is a plain identifier; otherwise it
-    is parsed, and is the table written unless it parses as a statement that names tables (then the
-    tables it writes are used, if any). Without a parse it is left out. A read string that is not a
-    plain name is parsed too, and is the table read only when no statement starts at it (``daily
-    revenue``); otherwise it is SQL, and without a parse it is left out. Schema precedence: explicit in the SQL,
-    then the writer's ``schema``, then the connection's default schema. Anything that cannot be
-    fully identified is left out and explained in ``notes`` rather than guessed — an unknown datasource, an unsupported
-    dialect, a missing schema, a parse error or a missing ``openlineage-sql`` install.
+    unless given here. A write target is taken as a table name when the producer sets
+    ``write_target_is_literal`` or the target is a plain identifier. Other write targets are parsed.
+    If the parse names tables, its write targets appear as outputs. If the parse names no tables,
+    the original string is used as the table name. Without a parse the target is left out.
+    A read string that is not a plain name is parsed too. It is the table read only when no
+    statement starts at it (``daily revenue``). Otherwise it is SQL and is left out without a parse.
+    The schema comes from the SQL, the writer's ``schema``, or the connection's default schema,
+    in that order. Anything that cannot be fully identified is left out and explained in ``notes``.
     """
     md = sql_metadata.get(SQL_METADATA, sql_metadata)
     result = SqlDatasets([], [], [])
@@ -157,10 +157,9 @@ def sql_datasets(
     query, table_name = md.get("query"), md.get("table_name")
     operation = operation or md.get("operation")
     # what a write names may be under either key (1.0.0 files anything containing "SELECT" under
-    # ``query``): a plain name is the table; anything else is parsed, and is the table written
-    # unless it parses as a statement that names tables
+    # ``query``). A literal target needs no SQL parsing even if its name looks like a statement.
     write_target = (query or table_name) if operation == "write" else None
-    if write_target and _PLAIN_NAME.fullmatch(write_target):
+    if write_target and (md.get("write_target_is_literal") or _PLAIN_NAME.fullmatch(write_target)):
         query, table_name = None, write_target
     elif write_target:
         query, table_name = write_target, None
@@ -207,7 +206,7 @@ def sql_datasets(
         result.inputs = to_datasets(_parsed_tables(parsed.in_tables, dialect.folds_unquoted))
         result.outputs = to_datasets(_parsed_tables(parsed.out_tables, dialect.folds_unquoted))
     elif table_name:
-        # a name pandas passed straight to the database: taken as written, no folding
+        # a name passed straight to the database: taken as written, no folding
         datasets = to_datasets([(None, None, table_name, True)])
         if operation == "read":
             result.inputs = datasets
