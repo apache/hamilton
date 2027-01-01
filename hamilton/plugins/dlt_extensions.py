@@ -77,10 +77,12 @@ class DltResourceLoader(DataLoader):
         pipeline.extract(self.resource, loader_file_format="parquet")
         normalize_info = pipeline.normalize()
 
+        # dlt normalizes the table name, which can also differ from the name of the resource
+        tables = pipeline.default_schema.tables
         partition_file_paths = []
         package = normalize_info.load_packages[0]
         for job in package.jobs["new_jobs"]:
-            if job.job_file_info.table_name == self.resource.name:
+            if tables[job.job_file_info.table_name].get("resource") == self.resource.name:
                 partition_file_paths.append(job.file_path)
 
         # TODO use pyarrow directly to support different dataframe libraries

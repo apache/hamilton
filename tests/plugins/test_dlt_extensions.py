@@ -60,3 +60,18 @@ def test_dlt_source_loader():
 
     assert len(loaded_data) == len([row for row in resource])
     assert "_dlt_load_id" in loaded_data.columns
+
+
+@pytest.mark.parametrize(
+    "names",
+    [{"name": "mockResource"}, {"name": "mock-resource"}, {"name": "mock", "table_name": "other"}],
+)
+def test_dlt_source_loader_table_name_differs_from_resource_name(names):
+    # the nested rows go to a child table, which is not part of the result
+    rows = [{"a": 1, "nested": [{"b": 3}]}, {"a": 2, "nested": [{"b": 4}]}]
+    loader = DltResourceLoader(resource=dlt.resource(rows, **names))
+
+    loaded_data, _ = loader.load_data(pd.DataFrame)
+
+    assert loaded_data["a"].tolist() == [1, 2]
+    assert "b" not in loaded_data.columns
