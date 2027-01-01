@@ -25,6 +25,7 @@ import functools
 import hashlib
 import importlib
 import io
+import sqlite3
 import sys
 import threading
 import types
@@ -384,6 +385,30 @@ def test_hash_mapping_where_order_doesnt_matter():
     fingerprint1 = fingerprinting.hash_mapping(obj1, ignore_order=True)
     fingerprint2 = fingerprinting.hash_mapping(obj2, ignore_order=True)
     assert fingerprint1 == fingerprint2
+
+
+def test_hash_sqlite_rows_with_different_columns_differ():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+
+    def fingerprint(query):
+        return fingerprinting.hash_value(connection.execute(query).fetchone())
+
+    celsius = fingerprint("select 50.0 as celsius")
+    assert celsius == fingerprint("select 50.0 as celsius")
+    assert celsius != fingerprint("select 50.0 as fahrenheit")
+    assert celsius != fingerprint("select 51.0 as celsius")
+    connection.close()
+
+
+def test_hash_sqlite_row_with_unhashable_value():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.text_factory = lambda _: object()
+    row = connection.execute("select 'x' as converted").fetchone()
+    connection.close()
+
+    assert fingerprinting.hash_value(row) == fingerprinting.UNHASHABLE
 
 
 def test_hash_set():
