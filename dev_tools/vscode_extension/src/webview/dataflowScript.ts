@@ -21,7 +21,7 @@ import { graphviz } from "d3-graphviz";
 const vscode = acquireVsCodeApi();
 
 const scale = 0.8;
-function attributer(datum: any, index: any, nodes: any) {
+function attributer(this: d3.BaseType, datum: any) {
   var selection = d3.select(this);
   if (datum.tag == "svg") {
     datum.attributes = {

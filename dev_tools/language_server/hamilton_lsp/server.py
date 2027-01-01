@@ -132,7 +132,7 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
         a temporary module from the document's source code
         """
         uri = params.text_document.uri
-        document = server.workspace.get_document(uri)
+        document = server.workspace.get_text_document(uri)
         server.active_uri = uri
 
         try:
@@ -149,7 +149,7 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
         # refresh the visualization if new graph version
         if server.active_version != server.h_graph.version:
             server.active_version = server.h_graph.version
-            hamilton_view(server, [{}])
+            hamilton_view(server, {})
 
     @ls.feature(TEXT_DOCUMENT_DID_OPEN)
     def did_open(server: HamiltonLanguageServer, params: DidOpenTextDocumentParams):
@@ -169,7 +169,7 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
     def on_completion(server: HamiltonLanguageServer, params: CompletionParams) -> CompletionList:
         """Return completion items based on the cached dataflow nodes name and type."""
         uri = params.text_document.uri
-        document = server.workspace.get_document(uri)
+        document = server.workspace.get_text_document(uri)
 
         tokens = _parse_function_tokens(document.source)
 
@@ -276,10 +276,8 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
 
     @ls.thread()
     @ls.command(HamiltonLanguageServer.CMD_VIEW_REQUEST)
-    def hamilton_view(server: HamiltonLanguageServer, args: list[dict]):
+    def hamilton_view(server: HamiltonLanguageServer, params: dict):
         """View the cached dataflow and send the graphviz string to the extension host."""
-        params = args[0]
-
         if params.get("rotate"):
             if server.orientation == "LR":
                 server.orientation = "TB"
@@ -299,7 +297,7 @@ def register_server_features(ls: HamiltonLanguageServer) -> HamiltonLanguageServ
             config={},
         )
 
-        server.send_notification(
+        server.protocol.notify(
             HamiltonLanguageServer.CMD_VIEW_RESPONSE, dict(uri=server.active_uri, dot=dot.source)
         )
 

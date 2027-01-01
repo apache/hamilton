@@ -16,51 +16,50 @@
 // under the License.
 
 import * as vscode from "vscode";
-import { execSync } from "child_process";
+import { spawnSync } from "child_process";
 import { DataflowWebviewFeature } from "./features/dataflowWebviewFeature";
 import { LSPClientFeature } from "./features/lspClientFeature";
 import { SupportLinksFeature } from "./features/supportLinksFeature";
 
-
-const checkPythonDependencies = (pythonPath: string) => {
-  try{
-    execSync(`${pythonPath} -c "import hamilton_lsp"`)
-    return true
-  } catch (error) {
-    return false
+async function installDependenciesMessage(command: string, args: string[]) {
+  const install = "Install apache-hamilton[lsp]";
+  const selection = await vscode.window.showInformationMessage("Missing the Hamilton language server.", install);
+  if (selection !== install) {
+    return;
   }
+
+  const result = spawnSync(command, [...args, "-m", "pip", "install", "apache-hamilton-lsp"], { encoding: "utf8" });
+  if (result.status !== 0) {
+    vscode.window.showErrorMessage(`Could not install the Hamilton language server. ${result.error ?? result.stderr}`);
+    return;
+  }
+  vscode.commands.executeCommand("workbench.action.reloadWindow");
 }
 
-function installDependenciesMessage(pythonPath: string) {
-  let installLSP = "Install apache-hamilton[lsp]"
-
-  vscode.window.showInformationMessage("Missing the Hamilton language server.", installLSP)
-    .then(selection => {
-      if (selection === installLSP) {
-        execSync(`${pythonPath} -m pip install 'apache-hamilton-lsp'`)
-        vscode.commands.executeCommand("workbench.action.reloadWindow")
-      }
-    })
-}
-
-
-
-let extensionFeatures: any[];
+let extensionFeatures: vscode.Disposable[] = [];
 
 export async function activate(context: vscode.ExtensionContext) {
   const pythonExtension = vscode.extensions.getExtension("ms-python.python");
-  const pythonPath = pythonExtension?.exports.settings.getExecutionDetails().execCommand?.join("");
+  const [command, ...args] = pythonExtension?.exports?.settings?.getExecutionDetails().execCommand ?? [];
+  if (!command) {
+    vscode.window.showErrorMessage("Select a Python interpreter and reload the window to start Hamilton.");
+    return;
+  }
 
-  const available = checkPythonDependencies(pythonPath)
-  if (available === false) {
-    installDependenciesMessage(pythonPath)
-    return
+  const probe = spawnSync(command, [...args, "-c", "import hamilton_lsp"]);
+  if (probe.error || probe.status === null) {
+    vscode.window.showErrorMessage("Could not run Python. Select a working interpreter and reload the window.");
+    return;
+  }
+  if (probe.status !== 0) {
+    installDependenciesMessage(command, args);
+    return;
   }
 
   extensionFeatures = [
-    new LSPClientFeature(context, pythonPath),
+    new LSPClientFeature(context, command, args),
     new DataflowWebviewFeature(context),
-    new SupportLinksFeature()
+    new SupportLinksFeature(),
   ];
 }
 

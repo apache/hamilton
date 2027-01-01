@@ -160,6 +160,7 @@
     ]
   },
   "scripts": {
+    "test": "node --test test/extension.test.js",
     "compile": "NODE_ENV=production node ./esbuild.js",
     "watch": "node ./esbuild.js --watch",
     "pretty": "prettier --write \"src/**/*.ts\""
