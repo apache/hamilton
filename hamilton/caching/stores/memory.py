@@ -72,6 +72,8 @@ class InMemoryMetadataStore(MetadataStore):
     def delete_all(self) -> None:
         """Delete all stored metadata."""
         self._data_versions.clear()
+        self._cache_keys_by_run.clear()
+        self._run_ids.clear()
 
     def persist_to(self, metadata_store: MetadataStore | None = None) -> None:
         """Persist in-memory metadata using another MetadataStore implementation.

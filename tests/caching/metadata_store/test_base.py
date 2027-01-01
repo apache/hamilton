@@ -198,6 +198,55 @@ def test_sqlite_migrates_history_once(tmp_path):
 
 
 @pytest.mark.parametrize("metadata_store", IMPLEMENTATIONS, indirect=True)
+def test_delete_all_leaves_metadata_store_ready_for_reuse(metadata_store):
+    cache_key = _mock_cache_key()
+    metadata_store.initialize(run_id="before-reset")
+    metadata_store.set(cache_key=cache_key, data_version="old", run_id="before-reset")
+
+    metadata_store.delete_all()
+
+    assert metadata_store.size == 0
+    assert metadata_store.get(cache_key) is None
+    assert metadata_store.get_run_ids() == []
+    with pytest.raises(IndexError):
+        metadata_store.get_run(run_id="before-reset")
+
+    metadata_store.initialize(run_id="after-reset")
+    metadata_store.set(cache_key=cache_key, data_version="new", run_id="after-reset")
+    assert metadata_store.get(cache_key) == "new"
+    assert metadata_store.get_run_ids() == ["after-reset"]
+    assert metadata_store.get_run(run_id="after-reset")[0]["data_version"] == "new"
+
+
+def test_sqlite_delete_all_is_atomic_in_autocommit_mode(tmp_path):
+    metadata_store = SQLiteMetadataStore(path=tmp_path, connection_kwargs={"isolation_level": None})
+    cache_key = _mock_cache_key()
+    metadata_store.initialize(run_id="before-reset")
+    metadata_store.set(cache_key=cache_key, data_version="old", run_id="before-reset")
+    metadata_store.connection.execute(
+        """\
+        CREATE TRIGGER block_cache_metadata_delete BEFORE DELETE ON cache_metadata
+        BEGIN
+            SELECT RAISE(ABORT, 'cache_metadata delete blocked');
+        END
+        """
+    )
+
+    with pytest.raises(sqlite3.DatabaseError, match="cache_metadata delete blocked"):
+        metadata_store.delete_all()
+
+    observer = sqlite3.connect(str(metadata_store._path))
+    try:
+        counts = [
+            observer.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("history", "cache_metadata", "run_ids")
+        ]
+    finally:
+        observer.close()
+    assert counts == [1, 1, 1]
+
+
+@pytest.mark.parametrize("metadata_store", IMPLEMENTATIONS, indirect=True)
 def test_get_run_ids_returns_ordered_list(metadata_store):
     pre_run_ids = metadata_store.get_run_ids()
     assert pre_run_ids == []
