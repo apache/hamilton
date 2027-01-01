@@ -392,6 +392,7 @@ def test_builder_copy():
         .with_adapter(base.DefaultAdapter())
         .with_local_executor(executors.SynchronousLocalTaskExecutor())
         .with_remote_executor(executors.SynchronousLocalTaskExecutor())
+        .allow_module_overrides()
     )
     builder_copy = builder.copy()
 
