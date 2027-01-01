@@ -101,6 +101,7 @@ class Node:
         self._input_types = {}
         self._originating_functions = originating_functions
         self._default_parameter_values = {}
+        self._exclude_from_final_nodes = False
 
         if self._node_source in (
             NodeType.STANDARD,
@@ -345,6 +346,7 @@ class Node:
         )
         constructor_args.update(**overrides)
         out = Node(**constructor_args)
+        out._exclude_from_final_nodes = self._exclude_from_final_nodes
         if include_refs:
             out._dependencies = self._dependencies
             out._depended_on_by = self._depended_on_by
