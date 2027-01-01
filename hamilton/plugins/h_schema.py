@@ -108,10 +108,11 @@ def diff_schemas(
                 })
             }),
             'bar': DiffResult(diff=<Diff.EQUAL: '=='>, value={
-                'name': 'bar', 'type': 'int64', 'nullable': True, 'metadata': {}
+                'name': 'bar', 'type': 'int64', 'nullable': True, 'metadata': {}, 'position': 1
             }),
             'foo': DiffResult(diff=<Diff.UNEQUAL: '!='>, value={
-                'name': DiffResult(diff=<Diff.EQUAL: '=='>, value='foo')
+                'name': DiffResult(diff=<Diff.EQUAL: '=='>, value='foo'),
+                'position': DiffResult(diff=<Diff.EQUAL: '=='>, value=0),
                 'type': DiffResult(diff=<Diff.EQUAL: '=='>, value='string'),
                 'nullable': DiffResult(diff=<Diff.EQUAL: '=='>, value=True),
                 'metadata': DiffResult(diff=<Diff.UNEQUAL: '!='>, value={
@@ -195,8 +196,8 @@ def human_readable_diff(diff: dict) -> dict:
     readable_diff = {}
 
     for field_name, diff_result in diff.items():
-        # special case for the schema metadata field
-        if field_name == SCHEMA_METADATA_FIELD:
+        # special case for the schema metadata field; its value is only a diff when UNEQUAL
+        if field_name == SCHEMA_METADATA_FIELD and diff_result.diff == Diff.UNEQUAL:
             schema_metadata_diff = human_readable_diff(diff_result.value)
             if schema_metadata_diff != {}:
                 readable_diff[SCHEMA_METADATA_FIELD] = schema_metadata_diff
@@ -212,10 +213,11 @@ def human_readable_diff(diff: dict) -> dict:
             readable_diff[field_name] = diff_result.diff.value
 
         elif diff_result.diff == Diff.UNEQUAL:
-            if diff_result.value.get("cur"):
-                readable_diff[field_name] = diff_result.value
-            else:
+            # a nested diff maps names to DiffResult; otherwise the value is {"cur": ..., "ref": ...}
+            if any(isinstance(value, DiffResult) for value in diff_result.value.values()):
                 readable_diff[field_name] = human_readable_diff(diff_result.value)
+            else:
+                readable_diff[field_name] = diff_result.value
 
     return dict(sorted(readable_diff.items()))
 
@@ -223,7 +225,8 @@ def human_readable_diff(diff: dict) -> dict:
 def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
     """Convert a pyarrow.Schema to a JSON-serializable dictionary
 
-    Pyarrow provides a schema-to-string, but not schema-to-json.
+    Field names must be unique because they serve as dictionary keys.
+    Each field includes its zero-based position in the schema.
     """
 
     schema_dict = dict()
@@ -233,7 +236,7 @@ def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
             k.decode(): v.decode() for k, v in schema.metadata.items()
         }
 
-    for name in schema.names:
+    for position, name in enumerate(schema.names):
         field = schema.field(name)
         field_metadata = {}
         if field.metadata:
@@ -244,6 +247,7 @@ def pyarrow_schema_to_json(schema: pyarrow.Schema) -> dict:
             type=field.type.__str__(),  # __str__() and __repr__() of pyarrow.Field are different
             nullable=field.nullable,
             metadata=field_metadata,
+            position=position,
         )
 
     return schema_dict

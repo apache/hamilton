@@ -19,7 +19,11 @@ under the License.
 
 # Schema tracking and validation
 
-This examples showcases the `SchemaValidator()` adapter. At runtime, it will collect the schema of DataFrame-like objects and stored them as `pyarrow.Schema` objects. On subsequent runs, it will check if the schema of a noed output matches the stored reference schema.
+The `SchemaValidator()` adapter stores the schema of each dataframe as a `pyarrow.Schema`. On subsequent runs, it compares each node's output with its stored reference schema.
+
+Column names must be unique. `SchemaValidator` matches columns by name, so rename duplicate columns before validation.
+
+Each column has a zero-based, absolute `position`. The diff reports every column whose index changes, even when the relative order stays the same. For example, inserting `currency` between `id` and `amount` moves `amount` from index 1 (`ref`) to index 2 (`cur`). Code that reads column 1 now gets `currency`.
 
 ## Content
 ## Simple example
@@ -35,9 +39,9 @@ You can play with the arguments `--version [1, 2, 3]` and `--no-check` to update
 ## Output examples
 ### Diff examples
 ```python
-{"col_b": "added"}
-{"col_a": {"type": "bool -> double"}}
-{"col_b": "removed", "col_a": {"type": "bool -> double"}}
+{"col_b": "+"}
+{"col_a": {"type": {"cur": "double", "ref": "bool"}}}
+{"col_a": {"position": {"cur": 1, "ref": 0}}, "col_b": {"position": {"cur": 0, "ref": 1}}}
 ```
 
 ### Default Pyarrow schema display
@@ -65,38 +69,38 @@ version: '7c679d7dbe665b55b8157f3c0a3962ea26aa0a3f6edaea44120374e33c58acb' + 1}
 ```
 
 ### Human-readable and JSON-serializable schema
-```python
+```json
 {
     "pyarrow_table": {
-        "metadata": {
+        "__metadata": {
             "name": "pyarrow_table",
             "documentation": "Create a duckdb table in-memory and return it as a PyArrow table",
-            "version": "cc8d5aba6219976c719ef0c7ac78065aef8a6c7612ea1c3ff595d08926603467",
+            "version": "cc8d5aba6219976c719ef0c7ac78065aef8a6c7612ea1c3ff595d08926603467"
         },
-        "item": {"name": "item", "type": "string", "nullable": true, "metadata": null},
-        "value": {"name": "value", "type": "decimal128(10, 2)", "nullable": true, "metadata": null},
-        "count": {"name": "count", "type": "int32", "nullable": true, "metadata": null},
+        "item": {"name": "item", "type": "string", "nullable": true, "metadata": {}, "position": 0},
+        "value": {"name": "value", "type": "decimal128(10, 2)", "nullable": true, "metadata": {}, "position": 1},
+        "count": {"name": "count", "type": "int32", "nullable": true, "metadata": {}, "position": 2}
     },
     "ibis_rename": {
-        "metadata": {
+        "__metadata": {
             "name": "ibis_rename",
             "documentation": "Rename the columns",
-            "version": "31a5e44b3b718f994865e589642a555fee5db44ba86eaa3bcc25bc9f42423895",
+            "version": "31a5e44b3b718f994865e589642a555fee5db44ba86eaa3bcc25bc9f42423895"
         },
-        "object": {"name": "object", "type": "string", "nullable": true, "metadata": null},
-        "price": {"name": "price", "type": "decimal128(10, 2)", "nullable": true, "metadata": null},
-        "number": {"name": "number", "type": "int32", "nullable": true, "metadata": null},
+        "object": {"name": "object", "type": "string", "nullable": true, "metadata": {}, "position": 0},
+        "price": {"name": "price", "type": "decimal128(10, 2)", "nullable": true, "metadata": {}, "position": 1},
+        "number": {"name": "number", "type": "int32", "nullable": true, "metadata": {}, "position": 2}
     },
     "pandas_new_col": {
-        "metadata": {
+        "__metadata": {
             "name": "pandas_new_col",
             "documentation": "Add the column `new_col` of type float",
-            "version": "7c679d7dbe665b55b8157f3c0a3962ea26aa0a3f6edaea44120374e33c58acbd",
+            "version": "7c679d7dbe665b55b8157f3c0a3962ea26aa0a3f6edaea44120374e33c58acbd"
         },
-        "object": {"name": "object", "type": "string", "nullable": true, "metadata": null},
-        "price": {"name": "price", "type": "decimal128(4, 2)", "nullable": true, "metadata": null},
-        "number": {"name": "number", "type": "int32", "nullable": true, "metadata": null},
-        "col_a": {"name": "col_a", "type": "double", "nullable": true, "metadata": null},
-    },
+        "object": {"name": "object", "type": "string", "nullable": true, "metadata": {}, "position": 0},
+        "price": {"name": "price", "type": "decimal128(4, 2)", "nullable": true, "metadata": {}, "position": 1},
+        "number": {"name": "number", "type": "int32", "nullable": true, "metadata": {}, "position": 2},
+        "col_a": {"name": "col_a", "type": "double", "nullable": true, "metadata": {}, "position": 3}
+    }
 }
 ```
