@@ -19,12 +19,14 @@ from collections.abc import Callable
 
 import pytest
 
-from hamilton import node
+from hamilton import graph, node
 from hamilton.execution.graph_functions import (
     create_input_string,
+    execute_subdag,
     nodes_between,
     topologically_sort_nodes,
 )
+from hamilton.lifecycle.base import LifecycleAdapterSet
 
 
 def _create_dummy_dag(
@@ -238,3 +240,41 @@ def test_create_input_string_with_custom_object():
         " 'arg2': 'short string',\n"
         " 'arg3': 3.14}"
     )
+
+
+def test_execute_subdag_pruning_does_not_rescan_downstream_nodes(monkeypatch):
+    """Every node below reads `shared`. Checking all of them again after each one completes, to
+    decide whether `shared` can be pruned, makes the work quadratic in the number of nodes."""
+
+    def count_name_lookups(width: int) -> int:
+        shared = node.Node("shared", int, callabl=lambda: 1, input_types={})
+        features = {
+            f"feature_{i:03d}": node.Node(
+                f"feature_{i:03d}",
+                int,
+                callabl=lambda shared, i=i: shared + i,
+                input_types={"shared": int},
+            )
+            for i in range(width)
+        }
+        joined = node.Node(
+            "joined",
+            int,
+            callabl=lambda **kwargs: sum(kwargs.values()),
+            input_types={name: int for name in features},
+        )
+        nodes = graph.update_dependencies(
+            {"shared": shared, **features, "joined": joined}, LifecycleAdapterSet()
+        )
+        lookups = []
+        original_name = node.Node.name
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                node.Node, "name", property(lambda n: lookups.append(1) or original_name.fget(n))
+            )
+            computed = execute_subdag([nodes["joined"]], inputs={})
+        assert computed["joined"] == sum(1 + i for i in range(width))
+        assert "shared" not in computed  # pruned once its last reader completed
+        return len(lookups)
+
+    assert count_name_lookups(200) < 3 * count_name_lookups(100)
