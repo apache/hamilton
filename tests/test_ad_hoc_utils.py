@@ -19,7 +19,7 @@ import inspect
 
 import pytest
 
-from hamilton import ad_hoc_utils, function_modifiers
+from hamilton import ad_hoc_utils, driver, function_modifiers
 
 
 def test_copy_func():
@@ -37,6 +37,32 @@ def test_copy_func():
 
     assert cloned_func is not foo
     assert cloned_func(1) == foo(1)
+
+
+def test_copy_func_copies_keyword_only_defaults():
+    """Tests that the copy has its own keyword-only defaults"""
+
+    def foo(bar: int, *, baz: int = 2) -> int:
+        return bar + baz
+
+    cloned_func = ad_hoc_utils._copy_func(foo)
+
+    assert cloned_func(1) == foo(1)
+    assert cloned_func.__kwdefaults__ == {"baz": 2}
+    assert cloned_func.__kwdefaults__ is not foo.__kwdefaults__
+
+
+def test_create_temporary_module_keeps_keyword_only_defaults():
+    """Tests that a keyword-only parameter with a default is still an optional input"""
+
+    def foo(bar: int, *, baz: int = 2) -> int:
+        return bar + baz
+
+    temp_module = ad_hoc_utils.create_temporary_module(foo)
+    dr = driver.Builder().with_modules(temp_module).build()
+
+    assert dr.execute(["foo"], inputs={"bar": 1}) == {"foo": 3}
+    assert dr.execute(["foo"], inputs={"bar": 1, "baz": 5}) == {"foo": 6}
 
 
 def test_generate_unique_temp_module_name():
