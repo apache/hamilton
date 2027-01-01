@@ -23,7 +23,7 @@ This is currently an experimental feature, allowing one to run a hamilton DAG co
 
 ## How to use
 
-See the [example](fastapi.py) for the example. The difference from a normal driver is two-fold:
+See the [example](fastapi_example.py) for the example. The difference from a normal driver is two-fold:
 
 1. You call it using the `AsyncDriver` rather than the standard driver
 2. `raw_execute`, and `execute` are both coroutines, meaning they should be called with `await`.

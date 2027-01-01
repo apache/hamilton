@@ -49,4 +49,4 @@ join us on [slack](https://join.slack.com/t/hamilton-opensource/shared_invite/zt
 # Visualizing Execution
 Here is the graph of execution - pretty simple, right?
 
-![my_dag](my_dag.dot.png)
+![my_dag](my_dag.png)

@@ -218,7 +218,7 @@ Even better - submit a pull request!
 - ✨ Add support for new Apache Hamilton features
 - 📖 Enhance documentation
 
-See [CONTRIBUTING.md](../../../CONTRIBUTING.md) in the Apache Hamilton repo for detailed guidelines.
+See [CONTRIBUTING.md](../CONTRIBUTING.md) in the Apache Hamilton repo for detailed guidelines.
 
 ## Philosophy
 
