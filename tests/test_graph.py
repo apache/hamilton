@@ -21,6 +21,7 @@ import sys
 import uuid
 from itertools import permutations
 from types import ModuleType
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -276,7 +277,7 @@ def test_add_dependency_input_nodes_mismatch_on_types_complex():
         )
 
 
-@pytest.mark.parametrize("order", list(permutations("abc")))
+@pytest.mark.parametrize("order", [*permutations("abc"), *permutations("abcd")])
 def test_shared_input_type_independent_of_consumer_order(order):
     class Left:
         pass
@@ -296,7 +297,10 @@ def test_shared_input_type_independent_of_consumer_order(order):
     def c(x: str, y: Both) -> int:
         return 3
 
-    consumers = {"a": a, "b": b, "c": c}
+    def d(x: Any, y: Any) -> int:
+        return 4
+
+    consumers = {"a": a, "b": b, "c": c, "d": d}
     modules = [ad_hoc_utils.create_temporary_module(consumers[name]) for name in order]
     nodes = graph.create_function_graph(*modules, config={})
 
@@ -308,7 +312,11 @@ def test_shared_input_type_independent_of_consumer_order(order):
         assert nodes[key].depended_on_by == [nodes[name] for name in order]
 
 
-def test_shared_input_does_not_infer_an_undeclared_intersection():
+@pytest.mark.parametrize("any_first", [False, True])
+def test_shared_input_does_not_infer_an_undeclared_intersection(any_first):
+    def unconstrained(x: Any) -> int:
+        return 0
+
     def a(x: int | str) -> int:
         return 1
 
@@ -318,8 +326,11 @@ def test_shared_input_does_not_infer_an_undeclared_intersection():
     def c(x: str | bytes) -> int:
         return 3
 
+    modules = [ad_hoc_utils.create_temporary_module(a, b, c)]
+    if any_first:
+        modules.insert(0, ad_hoc_utils.create_temporary_module(unconstrained))
     with pytest.raises(ValueError, match="incompatible types"):
-        graph.create_function_graph(ad_hoc_utils.create_temporary_module(a, b, c), config={})
+        graph.create_function_graph(*modules, config={})
 
 
 def test_add_dependency_input_nodes_compatible_types():

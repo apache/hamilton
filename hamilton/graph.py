@@ -115,11 +115,13 @@ def add_dependency(
             type_from=param_type,
             type_to=required_node.type,
         )
-        if not types_do_match and required_node.user_defined:
+        # Any accepts every edge, but must not hide a later input constraint.
+        narrow_any = required_node.type is Any and param_type is not Any
+        if required_node.user_defined and (narrow_any or not types_do_match):
             # check the case that two input type expectations are compatible, e.g. is one a subset of the other
             # this could be the case when one is a union and the other is a subset of that union
             # which is fine for inputs. If they are not compatible, we raise an error.
-            types_are_compatible = types_match(required_node.type, param_type)
+            types_are_compatible = narrow_any or types_match(required_node.type, param_type)
             types_are_compatible |= adapter_checks_types and adapter.call_lifecycle_method_sync(
                 "do_check_edge_types_match",
                 type_from=param_type,
