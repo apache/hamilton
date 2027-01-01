@@ -18,6 +18,7 @@
 import builtins
 import inspect
 import typing
+from collections import Counter
 from collections.abc import Callable
 from enum import Enum
 from typing import Any
@@ -366,11 +367,11 @@ class Node:
         self, input_names: dict[str, Any] = None, input_values: dict[str, Any] = None
     ) -> "Node":
         """Reassigns the input names of a node. Useful for applying
-        a node to a separate input if needed. Note that things can get a
-        little strange if you have multiple inputs with the same name, so
-        be careful about how you use this.
+        a node to a separate input if needed. Several parameters can read
+        the same input.
 
-        :param input_names: Input name map to reassign
+        :param input_names: Map of parameter name to the name of the input it should read
+        :param input_values: Map of parameter name to a fixed value, these are no longer inputs
         :return: A node with the input names reassigned
         """
         if input_names is None:
@@ -380,21 +381,47 @@ class Node:
 
         is_async = inspect.iscoroutinefunction(self.callable)  # determine if its async
 
+        new_input_types = {}
+        for param, (type_, dependency_type) in self.input_types.items():
+            if param in input_values:
+                continue
+            input_name = input_names.get(param, param)
+            _, previous_dependency_type = new_input_types.get(input_name, (None, None))
+            if previous_dependency_type == DependencyType.REQUIRED:
+                dependency_type = DependencyType.REQUIRED  # one of its parameters has no default
+            new_input_types[input_name] = (type_, dependency_type)
+
+        # The defaults go by input name too. An input that several parameters read has no single
+        # default, each parameter then uses its own.
+        read_by = Counter(
+            input_names.get(param, param) for param in self.input_types if param not in input_values
+        )
+        new_default_values = {
+            input_names.get(param, param): default
+            for param, default in self.default_parameter_values.items()
+            if param not in input_values and read_by[input_names.get(param, param)] == 1
+        }
+
         def new_callable(**kwargs) -> Any:
-            reverse_input_names = {v: k for k, v in input_names.items()}
-            kwargs = {**kwargs, **input_values}
-            return self.callable(**{reverse_input_names.get(k, k): v for k, v in kwargs.items()})
+            # Names that are not inputs of the new node go to the function unchanged
+            fn_kwargs = {k: v for k, v in kwargs.items() if k not in new_input_types}
+            # Loop over the parameters, not the inputs. One input can feed several parameters, and
+            # it can share its name with a parameter that reads something else.
+            for param in self.input_types:
+                input_name = input_names.get(param, param)
+                if input_name in kwargs:
+                    fn_kwargs[param] = kwargs[input_name]
+            return self.callable(**{**fn_kwargs, **input_values})
 
         async def async_function(**kwargs):
             return await new_callable(**kwargs)
 
         fn_to_use = async_function if is_async else new_callable
 
-        new_input_types = {
-            input_names.get(k, k): v for k, v in self.input_types.items() if k not in input_values
-        }
         # out = self.copy_with(callabl=new_callable, input_types=new_input_types)
-        out = self.copy_with(callabl=fn_to_use, input_types=new_input_types)
+        out = self.copy_with(
+            callabl=fn_to_use, input_types=new_input_types, optional_values=new_default_values
+        )
         return out
 
     def transform_output(

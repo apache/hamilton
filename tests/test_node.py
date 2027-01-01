@@ -232,6 +232,54 @@ def test_reassign_inputs():
     assert both_arg_node(**{"c": 2, "d": "abc"}) == 5
 
 
+@pytest.mark.parametrize(
+    ("input_names", "input_values", "kwargs", "expected"),
+    [
+        ({"a": "c", "b": "c"}, {}, {"c": 2}, 22),
+        ({"b": "a"}, {}, {"a": 2}, 22),
+        ({"a": "b"}, {"b": 3}, {"b": 2}, 23),
+        ({"a": "b", "b": "a"}, {}, {"a": 3, "b": 2}, 23),
+    ],
+    ids=["same-new-input", "input-of-another-parameter", "name-of-a-literal", "swapped"],
+)
+def test_reassign_inputs_with_shared_names(input_names, input_values, kwargs, expected):
+    def foo(a: int, b: int = 9) -> int:
+        return a * 10 + b
+
+    node_ = Node.from_fn(foo).reassign_inputs(input_names, input_values)
+
+    assert set(node_.input_types) == set(kwargs)
+    assert node_(**kwargs) == expected
+
+
+def test_reassign_inputs_is_required_if_any_parameter_is():
+    def foo(a: int, b: int = 9) -> int:
+        return a * 10 + b
+
+    node_ = Node.from_fn(foo).reassign_inputs({"a": "c", "b": "c"})
+
+    assert node_.input_types == {"c": (int, DependencyType.REQUIRED)}
+
+
+@pytest.mark.parametrize(
+    ("input_names", "input_values", "expected"),
+    [
+        ({"a": "c"}, {}, {"c": 1, "b": 9}),
+        ({"a": "b", "b": "a"}, {}, {"b": 1, "a": 9}),
+        ({"a": "c", "b": "c"}, {}, {}),
+        ({}, {"b": 3}, {"a": 1}),
+    ],
+    ids=["renamed", "swapped", "shared", "literal"],
+)
+def test_reassign_inputs_renames_the_defaults(input_names, input_values, expected):
+    def foo(a: int = 1, b: int = 9) -> int:
+        return a * 10 + b
+
+    node_ = Node.from_fn(foo).reassign_inputs(input_names, input_values)
+
+    assert node_.default_parameter_values == expected
+
+
 @pytest.mark.asyncio
 async def test_subdag_async():
     async def foo(a: int, b: str) -> int:
