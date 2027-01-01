@@ -60,6 +60,28 @@ def _safe_subclass(candidate_type: type, base_type: type) -> bool:
     return False
 
 
+def _contains_typevar(type_hint) -> bool:
+    if typing_inspect.is_typevar(type_hint):
+        return True
+    return any(_contains_typevar(arg) for arg in _get_args(type_hint))
+
+
+def _substitute_typevars(type_hint, bindings: dict):
+    if typing_inspect.is_typevar(type_hint):
+        return bindings.get(type_hint, type_hint)
+    args = _get_args(type_hint)
+    origin = typing_inspect.get_origin(type_hint)
+    if not args or origin is None:
+        return type_hint
+    substituted_args = tuple(_substitute_typevars(arg, bindings) for arg in args)
+    if substituted_args == args:
+        return type_hint
+    try:
+        return origin[substituted_args[0] if len(substituted_args) == 1 else substituted_args]
+    except TypeError:
+        return type_hint
+
+
 def custom_subclass_check(requested_type: type, param_type: type):
     """This is a custom check around generics & classes. It probably misses a few edge cases.
 
@@ -87,27 +109,34 @@ def custom_subclass_check(requested_type: type, param_type: type):
         # A subclass may declare a parameterization of a generic base, e.g.
         # ``class IntList(list[int])``. That declaration is only recorded in
         # ``__orig_bases__``; without comparing it, IntList would match every
-        # parameterization of list, including list[str]. When the declared
-        # base is relevant to the parameter type, check the parameterized
-        # base instead. Bare subclasses declare no parameterization and keep
-        # their current behavior, as do unbound generic subclasses whose
-        # declared arguments are still type variables.
+        # parameterization of list, including list[str]. Only compare the
+        # declared arguments directly when the declared base's origin is the
+        # parameter type's origin: arguments do not necessarily mean the same
+        # thing across origins (``Counter[str]`` fixes the key type of its
+        # ``dict[str, int]`` interface, it is not a one-argument dict), so
+        # other origins keep their existing behavior. Type variables bound by
+        # an intermediate generic subclass are substituted first, e.g.
+        # ``class IntPairs(ListOfPairs[int])`` where ``ListOfPairs`` declares
+        # ``list[tuple[T, T]]``. Bare subclasses declare no parameterization
+        # and keep their current behavior, as do unbound generic subclasses
+        # whose declared arguments are still unbound type variables.
         param_origin = typing_inspect.get_origin(param_type) or param_type
         if inspect.isclass(param_origin):
+            bindings: dict = {}
             for klass in requested_type.__mro__:
                 for orig_base in vars(klass).get("__orig_bases__", ()):
                     orig_args = _get_args(orig_base)
-                    if not orig_args or any(typing_inspect.is_typevar(arg) for arg in orig_args):
-                        continue
                     orig_origin = typing_inspect.get_origin(orig_base)
-                    if not inspect.isclass(orig_origin):
+                    if not orig_args or not inspect.isclass(orig_origin):
                         continue
-                    try:
-                        is_relevant = issubclass(orig_origin, param_origin)
-                    except TypeError:
-                        continue
-                    if is_relevant:
-                        return custom_subclass_check(orig_base, param_type)
+                    if orig_origin is param_origin:
+                        declared = _substitute_typevars(orig_base, bindings)
+                        if not _contains_typevar(declared):
+                            return custom_subclass_check(declared, param_type)
+                    parameters = getattr(orig_origin, "__parameters__", ())
+                    if len(parameters) == len(orig_args):
+                        for parameter, arg in zip(parameters, orig_args, strict=True):
+                            bindings.setdefault(parameter, _substitute_typevars(arg, bindings))
     if typing_inspect.is_generic_type(requested_type) or typing_inspect.is_tuple_type(
         requested_type
     ):

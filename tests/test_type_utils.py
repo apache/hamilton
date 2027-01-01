@@ -51,6 +51,21 @@ class StrIntDict(dict[str, int]):
     pass
 
 
+class WordCounts(collections.Counter[str]):
+    pass
+
+
+_pair_type = typing.TypeVar("_pair_type")
+
+
+class ListOfPairs(list[tuple[_pair_type, _pair_type]], typing.Generic[_pair_type]):
+    pass
+
+
+class IntPairs(ListOfPairs[int]):
+    pass
+
+
 custom_type = typing.TypeVar("FOOBAR")
 
 
@@ -134,6 +149,13 @@ def test_custom_subclass_check(param_type, requested_type, expected):
         (dict[str, str], StrIntDict, False),
         # Bare subclasses declare no parameterization and keep matching.
         (list[str], BareList, True),
+        # Declared arguments are only compared when the origins match:
+        # Counter[str] fixes the key type of its dict[str, int] interface.
+        (dict[str, int], WordCounts, True),
+        # Type variables bound by an intermediate generic subclass are
+        # substituted before comparing against the parameter origin.
+        (list[int], IntPairs, False),
+        (list[tuple[int, int]], IntPairs, True),
     ],
 )
 def test_types_match(param_type, required_type, expected):
