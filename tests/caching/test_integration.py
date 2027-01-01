@@ -1016,9 +1016,10 @@ def test_consistent_cache_key_with_or_without_default_parameter(tmp_path):
     assert cache_key_1 == cache_key_2
 
 
-def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path):
+@pytest.mark.parametrize("cells", [[["a", "b"], ["c"]], [(1,), 1]], ids=["list", "tuple_and_int"])
+def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path, cells):
     def tokens() -> pd.DataFrame:
-        return pd.DataFrame({"tokens": [["a", "b"], ["c"]], "n": [2, 1]})
+        return pd.DataFrame({"tokens": cells, "n": [2, 1]})
 
     def total(tokens: pd.DataFrame) -> int:
         return int(tokens["n"].sum())

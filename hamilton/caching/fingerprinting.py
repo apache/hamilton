@@ -375,8 +375,9 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
 
     try:
         row_hashes = hash_pandas_object(obj).values.tobytes()
-    except TypeError:
-        # object cells such as list, dict, set or ndarray can't be hashed by pandas
+    except (TypeError, ValueError):
+        # object cells such as list, dict, set or ndarray can't be hashed by pandas. A tuple next
+        # to a number raises a ValueError instead of a TypeError.
         return UNHASHABLE
     if hasattr(obj, "columns"):
         dtypes = [_describe_pandas_values(column) for _, column in obj.items()]

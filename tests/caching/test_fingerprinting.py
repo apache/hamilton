@@ -570,10 +570,13 @@ def test_hash_pandas_order_sensitive():
         pd.DataFrame({"a": [{1, 2}, {3}]}),
         pd.Series([[1, 2], [3]]),
         pd.Series([np.array([1, 2]), np.array([3])]),
+        # pandas raises a ValueError instead of a TypeError for these
+        pd.Series([(1,), 1]),
+        pd.Series([1, 2], index=pd.Index([(1,), 1], tupleize_cols=False)),
     ],
 )
 def test_hash_pandas_with_unhashable_cells_is_unhashable(obj):
-    """Cells that pandas can't hash (list, dict, set, ndarray) must yield UNHASHABLE
+    """Cells that pandas can't hash (e.g. list, dict, set, ndarray) must yield UNHASHABLE
     rather than raising, so the caching adapter can fall back to recomputing."""
     assert fingerprinting.hash_value(obj) == fingerprinting.UNHASHABLE
 
