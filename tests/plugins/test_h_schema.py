@@ -99,6 +99,27 @@ def test_schema_edited_node(schema1: pyarrow.Schema, schema3: pyarrow.Schema):
     assert human_readable_diff == {"bar": {"type": {"cur": "int64", "ref": "double"}}}
 
 
+def test_schema_edited_node_with_equal_schema_metadata(
+    schema1: pyarrow.Schema, schema3: pyarrow.Schema, metadata1: dict
+):
+    schema_diff = h_schema.diff_schemas(
+        schema1.with_metadata(metadata1), schema3.with_metadata(metadata1)
+    )
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"bar": {"type": {"cur": "int64", "ref": "double"}}}
+
+
+def test_schema_edited_node_with_falsy_current_value():
+    current = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), nullable=False)])
+    reference = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), nullable=True)])
+
+    schema_diff = h_schema.diff_schemas(current, reference)
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"foo": {"nullable": {"cur": False, "ref": True}}}
+
+
 def test_schema_equal_no_schema_metadata_diff(schema1: pyarrow.Schema):
     metadata = {"key": "value"}
     schema1 = schema1.with_metadata(metadata)
@@ -165,6 +186,22 @@ def test_schema_edited_schema_metadata(schema1: pyarrow.Schema, metadata1: dict,
     }
 
 
+def test_schema_edited_schema_metadata_when_checking_field_metadata(
+    schema1: pyarrow.Schema, metadata1: dict, metadata2: dict
+):
+    schema_diff = h_schema.diff_schemas(
+        schema1.with_metadata(metadata1),
+        schema1.with_metadata(metadata2),
+        check_schema_metadata=True,
+        check_field_metadata=True,
+    )
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {
+        h_schema.SCHEMA_METADATA_FIELD: {"key": {"cur": "value1", "ref": "value2"}}
+    }
+
+
 def test_schema_added_field_metadata(schema1: pyarrow.Schema, metadata1: dict):
     field0 = schema1.field(0)
     schema1_with_field_metadata = pyarrow.schema(
@@ -217,6 +254,58 @@ def test_schema_edited_field_metadata(schema1: pyarrow.Schema, metadata1: dict, 
 
     human_readable_diff = h_schema.human_readable_diff(schema_diff)
     assert human_readable_diff == {"foo": {"metadata": {"key": {"cur": "value1", "ref": "value2"}}}}
+
+
+def test_schema_edited_field_metadata_with_key_named_cur():
+    current = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={"cur": "a"})])
+    reference = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={"cur": "b"})])
+
+    schema_diff = h_schema.diff_schemas(current, reference, check_field_metadata=True)
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"foo": {"metadata": {"cur": {"cur": "a", "ref": "b"}}}}
+
+
+@pytest.mark.parametrize("check_schema_metadata", [True, False])
+def test_schema_edited_metadata_of_field_named_like_schema_metadata(check_schema_metadata: bool):
+    name = h_schema.SCHEMA_METADATA_FIELD
+    current = pyarrow.schema(
+        [pyarrow.field(name, pyarrow.string(), metadata={"key": "new", "stable": "same"})]
+    )
+    reference = pyarrow.schema(
+        [pyarrow.field(name, pyarrow.string(), metadata={"key": "old", "stable": "same"})]
+    )
+
+    schema_diff = h_schema.diff_schemas(
+        current,
+        reference,
+        check_schema_metadata=check_schema_metadata,
+        check_field_metadata=True,
+    )
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {name: {"metadata": {"key": {"cur": "new", "ref": "old"}}}}
+
+
+def test_schema_edited_field_metadata_with_key_named_like_schema_metadata():
+    key = h_schema.SCHEMA_METADATA_FIELD
+    current = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={key: "new"})])
+    reference = pyarrow.schema([pyarrow.field("foo", pyarrow.string(), metadata={key: "old"})])
+
+    schema_diff = h_schema.diff_schemas(current, reference, check_field_metadata=True)
+
+    human_readable_diff = h_schema.human_readable_diff(schema_diff)
+    assert human_readable_diff == {"foo": {"metadata": {key: {"cur": "new", "ref": "old"}}}}
+
+
+def test_schema_metadata_is_ignored_when_only_checking_field_metadata(
+    schema1: pyarrow.Schema, metadata1: dict
+):
+    schema_diff = h_schema.diff_schemas(
+        schema1.with_metadata(metadata1), schema1, check_field_metadata=True
+    )
+
+    assert schema_diff == {}
 
 
 def test_pyarrow_schema_equals_json_schema(schema1: pyarrow.Schema, metadata1: dict):
