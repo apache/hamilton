@@ -338,13 +338,17 @@ def _describe_pandas_values(values) -> str:
     """Describe the dtype of a pandas Series or Index.
 
     Neither ``str(dtype)`` nor the row hashes include the categories, their order, or
-    whether an object column holds dates, numbers or strings.
+    whether an object column holds dates, numbers or strings. Returns ``UNHASHABLE`` if the
+    categories can't be hashed.
     """
     import pandas as pd
 
     dtype = values.dtype
     if isinstance(dtype, pd.CategoricalDtype):
-        return f"{dtype}:{dtype.ordered}:{hash_pandas_obj(dtype.categories)}"
+        hashed_categories = hash_pandas_obj(dtype.categories)
+        if hashed_categories == UNHASHABLE:
+            return UNHASHABLE
+        return f"{dtype}:{dtype.ordered}:{hashed_categories}"
     if dtype == object:
         return f"{dtype}:{pd.api.types.infer_dtype(values)}"
     return str(dtype)
@@ -353,6 +357,8 @@ def _describe_pandas_values(values) -> str:
 def _describe_pandas_index(index) -> str:
     """Describe the names, dtypes (including a time zone) and frequency of an index."""
     levels = [_describe_pandas_values(level) for level in getattr(index, "levels", [index])]
+    if UNHASHABLE in levels:
+        return UNHASHABLE
     return f"{list(index.names)}:{levels}:{getattr(index, 'freq', None)}"
 
 
@@ -381,7 +387,11 @@ def hash_pandas_obj(obj, *args, depth: int = 0, **kwargs) -> str:
         return UNHASHABLE
     if hasattr(obj, "columns"):
         dtypes = [_describe_pandas_values(column) for _, column in obj.items()]
-        schema = f"{list(obj.columns)}:{dtypes}:{_describe_pandas_index(obj.columns)}"
+        columns = _describe_pandas_index(obj.columns)
+        if columns == UNHASHABLE:
+            # the row hashes don't cover the column labels, so they don't fail on their categories
+            return UNHASHABLE
+        schema = f"{list(obj.columns)}:{dtypes}:{columns}"
     else:
         schema = f"{getattr(obj, 'name', None)}:{_describe_pandas_values(obj)}"
     # an Index has no index of its own and no attrs

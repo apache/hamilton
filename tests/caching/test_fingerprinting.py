@@ -573,6 +573,14 @@ def test_hash_pandas_order_sensitive():
         # pandas raises a ValueError instead of a TypeError for these
         pd.Series([(1,), 1]),
         pd.Series([1, 2], index=pd.Index([(1,), 1], tupleize_cols=False)),
+        # the cells can be hashed here, but not the categories of the columns
+        pd.DataFrame([[1]], columns=pd.CategoricalIndex([0], categories=[0, (1,)])),
+        pd.DataFrame(
+            [[1]],
+            columns=pd.MultiIndex.from_arrays(
+                [["a"], pd.CategoricalIndex([0], categories=[0, (1,)])]
+            ),
+        ),
     ],
 )
 def test_hash_pandas_with_unhashable_cells_is_unhashable(obj):

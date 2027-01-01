@@ -1032,6 +1032,24 @@ def test_dataframe_with_unhashable_cells_does_not_fail(tmp_path, cells):
         assert results["total"] == 3
 
 
+def test_unhashable_categories_of_columns_are_not_mixed_up(tmp_path):
+    def last_category(table: pd.DataFrame) -> int:
+        return int(table.columns.categories[-1])
+
+    cache = HamiltonCacheAdapter(path=tmp_path)
+    module = ad_hoc_utils.create_temporary_module(last_category)
+
+    for last in (2, 3):
+        columns = pd.CategoricalIndex([0], categories=[0, (1,), last])
+        results = execute_dataflow(
+            module=module,
+            cache=cache,
+            final_vars=["last_category"],
+            inputs={"table": pd.DataFrame([[42]], columns=columns)},
+        )
+        assert results["last_category"] == last
+
+
 def test_lazyframes_of_different_runs_are_not_mixed_up(tmp_path):
     """A new LazyFrame often gets the memory address of the one from the run before."""
     polars = pytest.importorskip("polars")
