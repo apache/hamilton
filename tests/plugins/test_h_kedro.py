@@ -18,7 +18,8 @@
 import inspect
 
 import pandas as pd
-from kedro.pipeline import node
+import pytest
+from kedro.pipeline import node, pipeline
 
 from hamilton.plugins import h_kedro
 
@@ -73,3 +74,93 @@ def test_parse_k_node_dict_outputs():
     assert "multi_outputs" in node_names
     assert "a" in node_names
     assert "b" in node_names
+
+
+def _plain_tuple(x: int) -> tuple:
+    return x + 1, x + 2
+
+
+def _typed_tuple(x: int) -> tuple[int, int]:
+    return x + 1, x + 2
+
+
+def _list(x: int) -> list[int]:
+    return [x + 1, x + 2]
+
+
+def _dict(x: int) -> dict[str, int]:
+    return {"first": x + 1, "second": x + 2}
+
+
+@pytest.mark.parametrize(
+    ("func", "outputs"),
+    [
+        (_plain_tuple, ["a", "b"]),
+        (_typed_tuple, ["a", "b"]),
+        (_list, ["a", "b"]),
+        (_dict, {"first": "a", "second": "b"}),
+    ],
+)
+def test_multiple_outputs_get_their_values(func, outputs):
+    annotations = func.__annotations__.copy()
+    kedro_pipeline = pipeline([node(func=func, inputs="x", outputs=outputs)])
+
+    # a pipeline can be converted more than once
+    for _ in range(2):
+        dr = h_kedro.kedro_pipeline_to_driver(kedro_pipeline)
+        assert dr.execute(["a", "b"], inputs={"x": 1}) == {"a": 2, "b": 3}
+    assert func.__annotations__ == annotations
+
+
+def _dict_of_one(x: int) -> dict[str, int]:
+    return {"second": x + 2}
+
+
+def _list_of_one(x: int) -> list[int]:
+    return [x + 2]
+
+
+def _double(b: int) -> int:
+    return b * 2
+
+
+@pytest.mark.parametrize(
+    ("func", "outputs"), [(_dict_of_one, {"second": "b"}), (_list_of_one, ["b"])]
+)
+def test_single_output_in_a_collection_gets_its_value(func, outputs):
+    kedro_pipeline = pipeline(
+        [node(func=func, inputs="x", outputs=outputs), node(func=_double, inputs="b", outputs="c")]
+    )
+    dr = h_kedro.kedro_pipeline_to_driver(kedro_pipeline)
+    assert dr.execute(["b", "c"], inputs={"x": 1}) == {"b": 3, "c": 6}
+
+
+def test_empty_dict_of_outputs():
+    def no_outputs(x: int) -> dict:
+        return {}
+
+    kedro_pipeline = pipeline([node(func=no_outputs, inputs="x", outputs={})])
+    dr = h_kedro.kedro_pipeline_to_driver(kedro_pipeline)
+    assert dr.execute(["no_outputs"], inputs={"x": 1}) == {"no_outputs": {}}
+
+
+@pytest.mark.parametrize(
+    ("func", "outputs", "message"),
+    [
+        (_plain_tuple, ["a", "b", "c"], "has 3 outputs, but it returned 2"),
+        (_plain_tuple, ["a"], "has 1 outputs, but it returned 2"),
+        (_double, ["a", "b"], "has a list of outputs, but it returned <class 'int'>"),
+        (_dict, {"second": "b"}, "but it returned the keys"),
+        (_dict, {"first": "a", "third": "b"}, "but it returned the keys"),
+        (_plain_tuple, {"first": "a", "second": "b"}, "has a dictionary of outputs"),
+    ],
+)
+def test_result_that_does_not_match_the_outputs(func, outputs, message):
+    kedro_node = node(func=func, inputs="x", outputs=outputs)
+    with pytest.raises(ValueError, match="Failed to save outputs"):
+        kedro_node.run({"x": 1})
+
+    names = list(outputs.values()) if isinstance(outputs, dict) else outputs
+    dr = h_kedro.kedro_pipeline_to_driver(pipeline([kedro_node]))
+    with pytest.raises(ValueError, match=message):
+        dr.execute(names, inputs={"x": 1})
