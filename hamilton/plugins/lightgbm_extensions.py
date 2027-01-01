@@ -66,13 +66,17 @@ class LightGBMFileWriter(DataSaver):
 
 @dataclasses.dataclass
 class LightGBMFileReader(DataLoader):
-    """Load LighGBM models and boosters from a file"""
+    """Load LighGBM boosters from a file
+
+    The file of an ``LGBMModel`` only holds its booster, and LightGBM can't build a fitted
+    ``LGBMModel`` from it. Load such a file as a ``Booster``.
+    """
 
     path: str | Path
 
     @classmethod
     def applicable_types(cls) -> Collection[type]:
-        return LIGHTGBM_MODEL_TYPES
+        return [lightgbm.Booster, lightgbm.CVBooster]
 
     def load_data(
         self, type_: type
