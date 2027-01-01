@@ -16,6 +16,8 @@
 # under the License.
 
 import asyncio
+import inspect
+import pickle
 import sys
 from typing import Any, TypedDict
 
@@ -276,6 +278,45 @@ def test_valid_column_extractor():
     assert nodes[2].input_types == {
         dummy_df_generator.__name__: (pd.DataFrame, DependencyType.REQUIRED)
     }
+
+
+def _column_frame(offset: int, fn: int) -> pd.DataFrame:
+    return pd.DataFrame({"present": [offset, fn]})
+
+
+async def _async_column_frame(offset: int, fn: int) -> pd.DataFrame:
+    return _column_frame(offset, fn)
+
+
+@pytest.mark.parametrize("producer", [_column_frame, _async_column_frame])
+@pytest.mark.parametrize("fill_with", [None, 0])
+def test_extract_columns_pickle(producer, fill_with):
+    modifier = function_modifiers.extract_columns(
+        "present", ("missing", "doc"), fill_with=fill_with
+    )
+    nodes = modifier.transform_node(node.Node.from_fn(producer, name="column"), {}, producer)
+    original, present, missing = pickle.loads(pickle.dumps(nodes))
+
+    is_async = inspect.iscoroutinefunction(producer)
+    assert all(
+        inspect.iscoroutinefunction(n.callable) == is_async for n in (original, present, missing)
+    )
+    assert present.tags == missing.tags == original.tags
+    assert missing.documentation == "doc"
+
+    def call(n, *args, **kwargs):
+        result = n(*args, **kwargs)
+        return asyncio.run(result) if is_async else result
+
+    frame = call(original, 0, fn=3)
+    pd.testing.assert_series_equal(call(present, column=frame), pd.Series([0, 3], name="present"))
+    if fill_with is None:
+        with pytest.raises(base.InvalidDecoratorException, match="No such column: missing"):
+            call(missing, column=frame)
+    else:
+        expected = pd.Series([0, 0], name="missing")
+        pd.testing.assert_series_equal(frame["missing"], expected)
+        pd.testing.assert_series_equal(call(missing, column=frame), expected)
 
 
 def test_column_extractor_fill_with():
