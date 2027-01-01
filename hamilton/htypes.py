@@ -83,6 +83,31 @@ def custom_subclass_check(requested_type: type, param_type: type):
         for arg in _get_args(param_type):
             if custom_subclass_check(requested_type, arg):
                 return True
+    if inspect.isclass(requested_type):
+        # A subclass may declare a parameterization of a generic base, e.g.
+        # ``class IntList(list[int])``. That declaration is only recorded in
+        # ``__orig_bases__``; without comparing it, IntList would match every
+        # parameterization of list, including list[str]. When the declared
+        # base is relevant to the parameter type, check the parameterized
+        # base instead. Bare subclasses declare no parameterization and keep
+        # their current behavior, as do unbound generic subclasses whose
+        # declared arguments are still type variables.
+        param_origin = typing_inspect.get_origin(param_type) or param_type
+        if inspect.isclass(param_origin):
+            for klass in requested_type.__mro__:
+                for orig_base in vars(klass).get("__orig_bases__", ()):
+                    orig_args = _get_args(orig_base)
+                    if not orig_args or any(typing_inspect.is_typevar(arg) for arg in orig_args):
+                        continue
+                    orig_origin = typing_inspect.get_origin(orig_base)
+                    if not inspect.isclass(orig_origin):
+                        continue
+                    try:
+                        is_relevant = issubclass(orig_origin, param_origin)
+                    except TypeError:
+                        continue
+                    if is_relevant:
+                        return custom_subclass_check(orig_base, param_type)
     if typing_inspect.is_generic_type(requested_type) or typing_inspect.is_tuple_type(
         requested_type
     ):
