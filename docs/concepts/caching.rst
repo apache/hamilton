@@ -415,6 +415,10 @@ Data version
 
 Caching requires the ability to uniquely identify data (e.g., create a hash). By default, all Python primitive types (``int``, ``str``, ``dict``, etc.) are supported and more types can be added via extensions (e.g., ``pandas``). For types not explicitly supported, caching can still function by versioning the object's internal ``__dict__`` instead. However, this could be expensive to compute or less reliable than alternatives.
 
+.. note::
+
+    The **data version** of an object with a ``__dict__`` includes its class. In earlier versions of Apache Hamilton, objects of different classes with the same attributes had the same **data version**, so a cache created then can still return an object of the wrong class. If your nodes return such objects, use a new cache directory after you upgrade.
+
 Hashing backend
 ~~~~~~~~~~~~~~~
 
