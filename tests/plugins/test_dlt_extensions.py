@@ -75,3 +75,25 @@ def test_dlt_source_loader_table_name_differs_from_resource_name(names):
 
     assert loaded_data["a"].tolist() == [1, 2]
     assert "b" not in loaded_data.columns
+
+
+def test_dlt_source_loader_excludes_nested_table_with_its_own_key():
+    resource = dlt.resource(
+        [{"id": 1, "items": [{"sku": 23}, {"sku": 24}]}],
+        name="orders",
+        nested_hints={"items": dlt.mark.make_nested_hints(primary_key="sku")},
+    )
+
+    loaded_data, _ = DltResourceLoader(resource=resource).load_data(pd.DataFrame)
+
+    assert loaded_data["id"].tolist() == [1]
+    assert "sku" not in loaded_data.columns
+
+
+def test_dlt_source_loader_concatenates_dynamic_tables():
+    rows = [{"a": 1, "kind": "first"}, {"a": 2, "kind": "second"}]
+    resource = dlt.resource(rows, name="mock", table_name=lambda row: row["kind"])
+
+    loaded_data, _ = DltResourceLoader(resource=resource).load_data(pd.DataFrame)
+
+    assert sorted(loaded_data["a"]) == [1, 2]
