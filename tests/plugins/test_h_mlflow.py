@@ -132,7 +132,7 @@ def test_mlflow_tracker_logs_final_vars_by_type(mock_mlflow, monkeypatch, tmp_pa
     monkeypatch.chdir(tmp_path)
 
     def summary() -> str:
-        return "hello"
+        return "café \u2713"
 
     def metrics() -> dict:
         return {"acc": 0.9}
@@ -165,7 +165,8 @@ def test_mlflow_tracker_logs_final_vars_by_type(mock_mlflow, monkeypatch, tmp_pa
         ["summary", "metrics", "typed_metrics", "bare_typing_dict", "optional_str", "payload"]
     )
 
-    tracker.client.log_text.assert_called_once_with(tracker.run_id, "hello", "summary.txt")
+    tracker.client.log_text.assert_called_once_with(tracker.run_id, "café \u2713", "summary.txt")
+    assert not (tmp_path / "summary.txt").exists()
     artifact_dict_calls = [
         c
         for c in tracker.client.log_dict.call_args_list
@@ -193,7 +194,7 @@ def test_mlflow_tracker_pickles_dict_when_log_dict_raises_type_error(
     monkeypatch.chdir(tmp_path)
 
     def non_json_dict() -> dict:
-        return {"tags": {1, 2}}
+        return {(1, 2): "val"}
 
     def reject_non_json(run_id, dictionary, artifact_file):
         if artifact_file == "non_json_dict.json":
@@ -210,9 +211,9 @@ def test_mlflow_tracker_pickles_dict_when_log_dict_raises_type_error(
 
     dr.execute(["non_json_dict"])
 
-    assert call(tracker.run_id, {"tags": {1, 2}}, "non_json_dict.json") in (
+    assert call(tracker.run_id, {(1, 2): "val"}, "non_json_dict.json") in (
         tracker.client.log_dict.call_args_list
     )
     tracker.client.log_artifact.assert_called_once_with(tracker.run_id, "non_json_dict.pickle")
     with open(tmp_path / "non_json_dict.pickle", "rb") as f:
-        assert pickle.load(f) == {"tags": {1, 2}}
+        assert pickle.load(f) == {(1, 2): "val"}

@@ -295,8 +295,6 @@ class MLFlowTracker(
         # log str as text in .txt format
         elif node_return_type is str:
             file_path = f"{node_name}.txt"
-            with open(file_path, "w") as f:
-                f.write(result)
             self.client.log_text(self.run_id, result, file_path)
 
         # log_dict (JSON) dictionary types; pickle if not json-serializable
