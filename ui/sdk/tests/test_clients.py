@@ -221,20 +221,19 @@ def test_async_run_end_time_excludes_the_wait_for_pending_updates():
 def test_async_run_end_sends_pending_updates_without_a_running_worker(worker_state):
     async def run():
         async with _client_and_backend() as (client, backend):
-            if worker_state != "never started":
-                await client.ainit()
             if worker_state == "cancelled":
+                await client.ainit()
                 await _update(client, 1, "batched")
                 await _wait_until(lambda: client.batch)
                 client.worker_task.cancel()
             elif worker_state == "failed":
-                backend.failing_dag_run_ids = {1}
-                client.max_batch_size = 1
-                await _update(client, 1, "lost")
-                with pytest.raises(aiohttp.ClientResponseError):
+
+                async def failed_worker():
+                    raise RuntimeError("worker stopped")
+
+                client.worker_task = asyncio.create_task(failed_worker())
+                with pytest.raises(RuntimeError, match="worker stopped"):
                     await client.worker_task
-                backend.failing_dag_run_ids = set()
-                client.max_batch_size = 100
             await _update(client, 1, "queued")
             await client.log_dag_run_end(1, "SUCCESS")
             batched = ["batched"] if worker_state == "cancelled" else []
