@@ -16,10 +16,12 @@
 # under the License.
 
 import logging
+import os
 import pickle
+import tempfile
 import warnings
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_origin
 
 import mlflow
 import mlflow.data
@@ -293,23 +295,25 @@ class MLFlowTracker(
             self.client.log_metric(self.run_id, key=node_name, value=float(result))
 
         # log str as text in .txt format
-        elif isinstance(node_return_type, str):
+        elif node_return_type is str:
             file_path = f"{node_name}.txt"
-            with open(file_path, "w") as f:
-                f.write(result)
             self.client.log_text(self.run_id, result, file_path)
 
         # log_dict (JSON) dictionary types; pickle if not json-serializable
-        elif isinstance(node_return_type, dict):
+        elif node_return_type is dict or get_origin(node_return_type) is dict:
             try:
                 file_path = f"{node_name}.json"
+                if file_path in ("config.json", "hamilton_graph.json"):
+                    file_path = f"final_vars/{file_path}"
                 self.client.log_dict(self.run_id, result, file_path)
             # not json-serializable
             except TypeError:
                 file_path = f"{node_name}.pickle"
-                with open(file_path, "wb") as f:
-                    pickle.dump(result, file=f)
-                self.client.log_dict(self.run_id, result, file_path)
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    local_path = os.path.join(tmp_dir, file_path)
+                    with open(local_path, "wb") as f:
+                        pickle.dump(result, file=f)
+                    self.client.log_artifact(self.run_id, local_path)
 
         # this puts less burden on users by not having to define materializers
         # for viz, but less control over rendering format
@@ -320,9 +324,11 @@ class MLFlowTracker(
         # default to log_artifact in .pickle format
         else:
             file_path = f"{node_name}.pickle"
-            with open(file_path, "wb") as f:
-                pickle.dump(result, f)
-            self.client.log_dict(self.run_id, result, file_path)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                local_path = os.path.join(tmp_dir, file_path)
+                with open(local_path, "wb") as f:
+                    pickle.dump(result, f)
+                self.client.log_artifact(self.run_id, local_path)
 
     def run_after_graph_execution(self, success: bool, *args, **kwargs):
         """End the MLFlow run"""
