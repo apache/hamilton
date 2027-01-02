@@ -110,7 +110,7 @@ class PandasCSVReader(DataLoader):
     # the filepath_or_buffer param will be changed to path for backwards compatibility
     path: str | Path | BytesIO | BufferedReader
     # kwargs
-    sep: str | None = ","
+    sep: str | None = pd.api.extensions.no_default  # "," unless delimiter is set
     delimiter: str | None = None
     header: Sequence | int | Literal["infer"] | None = "infer"
     names: Sequence | None = None
@@ -167,13 +167,13 @@ class PandasCSVReader(DataLoader):
 
     def _get_loading_kwargs(self) -> dict[str, Any]:
         kwargs = {}
-        # delimiter is an alias of sep and pandas raises when both are passed, so the default
-        # sep is left out when delimiter is set. sep=None asks pandas to detect the separator.
+        # delimiter is an alias of sep and pandas raises when both are passed, so sep only goes
+        # along with delimiter if it was set. sep=None asks pandas to detect the separator.
         if self.delimiter is None:
             kwargs["sep"] = self.sep
         else:
             kwargs["delimiter"] = self.delimiter
-            if self.sep not in (None, ","):
+            if self.sep is not None:
                 kwargs["sep"] = self.sep
         # header=None means the file has no header row, so it has to reach pandas
         kwargs["header"] = self.header

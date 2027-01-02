@@ -538,3 +538,12 @@ def test_pandas_csv_reader_passes_options_to_pandas(
 
     # the reader defaults to the numpy_nullable dtype backend, so only values are compared
     pd.testing.assert_frame_equal(df, expected, check_dtype=False)
+
+
+@pytest.mark.parametrize("sep", [",", ";"])
+def test_pandas_csv_reader_raises_on_sep_and_delimiter(tmp_path: pathlib.Path, sep: str) -> None:
+    file_path = tmp_path / "test.csv"
+    file_path.write_text("name,value\nfoo,1\n")
+
+    with pytest.raises(ValueError, match="Specified a sep and a delimiter"):
+        PandasCSVReader(path=file_path, sep=sep, delimiter="|").load_data(pd.DataFrame)
