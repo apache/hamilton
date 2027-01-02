@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import os
 import pickle
 import typing
 from unittest.mock import MagicMock, call, patch
@@ -149,7 +150,17 @@ def test_mlflow_tracker_logs_final_vars_by_type(mock_mlflow, monkeypatch, tmp_pa
     def payload() -> tuple:
         return (1, 2, {3})
 
+    uploaded_pickles = []
+
+    def capture_artifact(run_id, local_path):
+        assert os.path.dirname(local_path) != str(tmp_path)
+        with open(local_path, "rb") as f:
+            uploaded_pickles.append(
+                (run_id, os.path.basename(local_path), pickle.load(f), local_path)
+            )
+
     tracker = MLFlowTracker()
+    tracker.client.log_artifact.side_effect = capture_artifact
     dr = (
         driver.Builder()
         .with_modules(
@@ -177,14 +188,12 @@ def test_mlflow_tracker_logs_final_vars_by_type(mock_mlflow, monkeypatch, tmp_pa
         call(tracker.run_id, {"count": 3}, "typed_metrics.json"),
         call(tracker.run_id, {"ok": 1}, "bare_typing_dict.json"),
     ]
-    assert tracker.client.log_artifact.call_args_list == [
-        call(tracker.run_id, "optional_str.pickle"),
-        call(tracker.run_id, "payload.pickle"),
+    assert [(rid, name, value) for rid, name, value, _ in uploaded_pickles] == [
+        (tracker.run_id, "optional_str.pickle", None),
+        (tracker.run_id, "payload.pickle", (1, 2, {3})),
     ]
-    with open(tmp_path / "optional_str.pickle", "rb") as f:
-        assert pickle.load(f) is None
-    with open(tmp_path / "payload.pickle", "rb") as f:
-        assert pickle.load(f) == (1, 2, {3})
+    assert list(tmp_path.iterdir()) == []
+    assert all(not os.path.exists(path) for _, _, _, path in uploaded_pickles)
 
 
 @patch("hamilton.plugins.h_mlflow.mlflow")
@@ -200,8 +209,18 @@ def test_mlflow_tracker_pickles_dict_when_log_dict_raises_type_error(
         if artifact_file == "non_json_dict.json":
             raise TypeError("not JSON serializable")
 
+    uploaded_pickles = []
+
+    def capture_artifact(run_id, local_path):
+        assert os.path.dirname(local_path) != str(tmp_path)
+        with open(local_path, "rb") as f:
+            uploaded_pickles.append(
+                (run_id, os.path.basename(local_path), pickle.load(f), local_path)
+            )
+
     tracker = MLFlowTracker()
     tracker.client.log_dict.side_effect = reject_non_json
+    tracker.client.log_artifact.side_effect = capture_artifact
     dr = (
         driver.Builder()
         .with_modules(create_temporary_module(non_json_dict))
@@ -214,6 +233,34 @@ def test_mlflow_tracker_pickles_dict_when_log_dict_raises_type_error(
     assert call(tracker.run_id, {(1, 2): "val"}, "non_json_dict.json") in (
         tracker.client.log_dict.call_args_list
     )
-    tracker.client.log_artifact.assert_called_once_with(tracker.run_id, "non_json_dict.pickle")
-    with open(tmp_path / "non_json_dict.pickle", "rb") as f:
-        assert pickle.load(f) == {(1, 2): "val"}
+    assert [(rid, name, value) for rid, name, value, _ in uploaded_pickles] == [
+        (tracker.run_id, "non_json_dict.pickle", {(1, 2): "val"})
+    ]
+    assert list(tmp_path.iterdir()) == []
+    assert not os.path.exists(uploaded_pickles[0][3])
+
+
+@patch("hamilton.plugins.h_mlflow.mlflow")
+def test_mlflow_tracker_preserves_metadata_on_colliding_dict_nodes(mock_mlflow):
+    def config() -> dict:
+        return {"user_data": "from-node"}
+
+    def hamilton_graph() -> dict:
+        return {"user_graph": "from-node"}
+
+    tracker = MLFlowTracker()
+    dr = (
+        driver.Builder()
+        .with_modules(create_temporary_module(config, hamilton_graph))
+        .with_adapters(tracker)
+        .build()
+    )
+
+    dr.execute(["config", "hamilton_graph"])
+
+    assert tracker.client.log_dict.call_args_list[0] == call(tracker.run_id, {}, "config.json")
+    assert tracker.client.log_dict.call_args_list[1].args[2] == "hamilton_graph.json"
+    assert tracker.client.log_dict.call_args_list[2:] == [
+        call(tracker.run_id, {"user_data": "from-node"}, "final_vars/config.json"),
+        call(tracker.run_id, {"user_graph": "from-node"}, "final_vars/hamilton_graph.json"),
+    ]

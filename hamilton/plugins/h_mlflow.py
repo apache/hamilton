@@ -16,7 +16,9 @@
 # under the License.
 
 import logging
+import os
 import pickle
+import tempfile
 import warnings
 from collections.abc import Mapping
 from typing import Any, get_origin
@@ -301,13 +303,17 @@ class MLFlowTracker(
         elif node_return_type is dict or get_origin(node_return_type) is dict:
             try:
                 file_path = f"{node_name}.json"
+                if file_path in ("config.json", "hamilton_graph.json"):
+                    file_path = f"final_vars/{file_path}"
                 self.client.log_dict(self.run_id, result, file_path)
             # not json-serializable
             except TypeError:
                 file_path = f"{node_name}.pickle"
-                with open(file_path, "wb") as f:
-                    pickle.dump(result, file=f)
-                self.client.log_artifact(self.run_id, file_path)
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    local_path = os.path.join(tmp_dir, file_path)
+                    with open(local_path, "wb") as f:
+                        pickle.dump(result, file=f)
+                    self.client.log_artifact(self.run_id, local_path)
 
         # this puts less burden on users by not having to define materializers
         # for viz, but less control over rendering format
@@ -318,9 +324,11 @@ class MLFlowTracker(
         # default to log_artifact in .pickle format
         else:
             file_path = f"{node_name}.pickle"
-            with open(file_path, "wb") as f:
-                pickle.dump(result, f)
-            self.client.log_artifact(self.run_id, file_path)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                local_path = os.path.join(tmp_dir, file_path)
+                with open(local_path, "wb") as f:
+                    pickle.dump(result, f)
+                self.client.log_artifact(self.run_id, local_path)
 
     def run_after_graph_execution(self, success: bool, *args, **kwargs):
         """End the MLFlow run"""
